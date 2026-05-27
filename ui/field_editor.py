@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from core.field import TextField
+from core.field import FieldKind, TextField
 from . import strings
 
 
@@ -26,7 +26,11 @@ class FieldEditor(QWidget):
         super().__init__()
         self._field: Optional[TextField] = None
 
+        self._kind = QComboBox()
+        self._kind.addItem(strings.FIELD_KIND_CSV, FieldKind.CSV.value)
+        self._kind.addItem(strings.FIELD_KIND_STATIC, FieldKind.STATIC.value)
         self._name = QLineEdit()
+        self._static_text = QLineEdit()
         self._font_family = QComboBox()
         self._font_family.setEditable(True)
         self._font_family.addItems(["Helvetica", "Arial", "Times New Roman", "Courier"])
@@ -42,17 +46,20 @@ class FieldEditor(QWidget):
         self._color_btn = QPushButton("#000000")
         self._color_btn.clicked.connect(self._pick_color)
 
-        layout = QFormLayout(self)
-        layout.addRow(strings.LABEL_FIELD_NAME, self._name)
-        layout.addRow(strings.LABEL_FONT_FAMILY, self._font_family)
-        layout.addRow(strings.LABEL_FONT_SIZE, self._font_size)
-        layout.addRow(strings.LABEL_FONT_WEIGHT, self._weight)
-        layout.addRow(strings.LABEL_FONT_STYLE, self._style)
-        layout.addRow(strings.LABEL_ALIGNMENT, self._alignment)
-        layout.addRow(strings.LABEL_COLOR, self._color_btn)
+        self._form = QFormLayout(self)
+        self._form.addRow(strings.LABEL_FIELD_KIND, self._kind)
+        self._form.addRow(strings.LABEL_FIELD_NAME, self._name)
+        self._form.addRow(strings.LABEL_STATIC_TEXT, self._static_text)
+        self._form.addRow(strings.LABEL_FONT_FAMILY, self._font_family)
+        self._form.addRow(strings.LABEL_FONT_SIZE, self._font_size)
+        self._form.addRow(strings.LABEL_FONT_WEIGHT, self._weight)
+        self._form.addRow(strings.LABEL_FONT_STYLE, self._style)
+        self._form.addRow(strings.LABEL_ALIGNMENT, self._alignment)
+        self._form.addRow(strings.LABEL_COLOR, self._color_btn)
 
-        for w in (self._name,):
-            w.editingFinished.connect(self._emit)
+        self._name.editingFinished.connect(self._emit)
+        self._static_text.editingFinished.connect(self._emit)
+        self._kind.currentIndexChanged.connect(self._on_kind_changed)
         for w in (self._font_family, self._weight, self._style, self._alignment):
             w.currentTextChanged.connect(lambda _v: self._emit())
         self._font_size.valueChanged.connect(lambda _v: self._emit())
@@ -63,19 +70,40 @@ class FieldEditor(QWidget):
         self._field = field
         enabled = field is not None
         for w in (
-            self._name, self._font_family, self._font_size, self._weight,
+            self._kind, self._name, self._static_text,
+            self._font_family, self._font_size, self._weight,
             self._style, self._alignment, self._color_btn,
         ):
             w.setEnabled(enabled)
         if field is None:
             return
+        self._kind.setCurrentIndex(0 if field.kind == FieldKind.CSV else 1)
         self._name.setText(field.name)
+        self._static_text.setText(field.static_text)
         self._font_family.setCurrentText(field.font_family)
         self._font_size.setValue(field.font_size_pt)
         self._weight.setCurrentText(field.font_weight)
         self._style.setCurrentText(field.font_style)
         self._alignment.setCurrentText(field.alignment)
         self._color_btn.setText(field.color)
+        self._sync_kind_visibility()
+
+    def _on_kind_changed(self, _index: int) -> None:
+        self._sync_kind_visibility()
+        self._emit()
+
+    def _sync_kind_visibility(self) -> None:
+        is_static = self._kind.currentData() == FieldKind.STATIC.value
+        # Hide the static_text row entirely when this is a CSV field.
+        self._static_text.setVisible(is_static)
+        label = self._form.labelForField(self._static_text)
+        if label is not None:
+            label.setVisible(is_static)
+        name_label = self._form.labelForField(self._name)
+        if name_label is not None:
+            name_label.setText(
+                strings.LABEL_STATIC_NAME if is_static else strings.LABEL_FIELD_NAME
+            )
 
     def _pick_color(self) -> None:
         if self._field is None:
@@ -88,8 +116,11 @@ class FieldEditor(QWidget):
     def _emit(self) -> None:
         if self._field is None:
             return
+        kind = FieldKind(self._kind.currentData())
         updated = TextField(
             name=self._name.text() or self._field.name,
+            kind=kind,
+            static_text=self._static_text.text(),
             x_pct=self._field.x_pct,
             y_pct=self._field.y_pct,
             width_pct=self._field.width_pct,

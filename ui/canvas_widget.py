@@ -1,4 +1,4 @@
-"""Design canvas. Reference image is interactive (move/resize/rotate); fields sit above."""
+"""Design canvas. Renders reference image, text fields, and lines."""
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
@@ -11,11 +11,13 @@ from PyQt6.QtWidgets import (
     QGraphicsView,
 )
 
-from core.field import TextField
+from core.field import FieldKind, TextField
 from core.image_loader import load_reference_pixmap
 from core.layout_model import LayoutModel
+from core.line import LineElement
 from core.reference_transform import ReferenceTransform
 
+from .line_item import LineItem
 from .reference_image_item import ReferenceImageItem
 
 
@@ -25,6 +27,7 @@ CANVAS_BASE_WIDTH = 900  # pixels — page rendered at this width on screen
 class CanvasWidget(QGraphicsView):
     fieldSelected = pyqtSignal(int)
     fieldMoved = pyqtSignal(int, float, float)
+    lineMoved = pyqtSignal(int, float, float, float, float)
 
     def __init__(self, model: LayoutModel) -> None:
         super().__init__()
@@ -36,13 +39,17 @@ class CanvasWidget(QGraphicsView):
         self._page_rect_item: QGraphicsRectItem | None = None
         self._ref_item: ReferenceImageItem | None = None
         self._field_items: list[_FieldItem] = []
+        self._line_items: list[LineItem] = []
         self._syncing_ref_from_model = False
+        self._syncing_lines_from_model = False
 
         self._model.pageSizeChanged.connect(self._rebuild_page)
         self._model.referenceImageChanged.connect(self._rebuild_reference)
         self._model.referenceTransformChanged.connect(self._sync_reference_from_model)
         self._model.fieldsChanged.connect(self._rebuild_fields)
         self._model.fieldUpdated.connect(lambda _i: self._rebuild_fields())
+        self._model.linesChanged.connect(self._rebuild_lines)
+        self._model.lineUpdated.connect(lambda _i: self._rebuild_lines())
 
         self._rebuild_page()
 
@@ -54,6 +61,7 @@ class CanvasWidget(QGraphicsView):
     def _rebuild_page(self) -> None:
         self._scene.clear()
         self._field_items.clear()
+        self._line_items.clear()
         self._ref_item = None
         w, h = self.page_pixel_size()
         self._page_rect_item = self._scene.addRect(
@@ -61,11 +69,10 @@ class CanvasWidget(QGraphicsView):
             QPen(QColor("#444"), 1),
             QBrush(QColor("white")),
         )
-        # Generous margin so a reference image whose box extends past the
-        # page (e.g., after orientation toggle) stays visible.
         margin = max(w, h) * 0.5
         self._scene.setSceneRect(-margin, -margin, w + 2 * margin, h + 2 * margin)
         self._rebuild_reference()
+        self._rebuild_lines()
         self._rebuild_fields()
 
     # ---------- reference image ----------
@@ -142,6 +149,40 @@ class CanvasWidget(QGraphicsView):
     def _on_field_moved(self, index: int, x_pct: float, y_pct: float) -> None:
         self.fieldMoved.emit(index, x_pct, y_pct)
 
+    # ---------- lines ----------
+
+    def _rebuild_lines(self) -> None:
+        for item in self._line_items:
+            self._scene.removeItem(item)
+        self._line_items.clear()
+        page_w, page_h = self.page_pixel_size()
+        for index, line in enumerate(self._model.lines):
+            item = LineItem(
+                QPointF(line.x1_pct * page_w, line.y1_pct * page_h),
+                QPointF(line.x2_pct * page_w, line.y2_pct * page_h),
+                line.thickness_pt,
+                line.color,
+            )
+            item.geometryChanged.connect(lambda idx=index: self._on_line_geometry_changed(idx))
+            self._scene.addItem(item)
+            self._line_items.append(item)
+
+    def _on_line_geometry_changed(self, index: int) -> None:
+        if self._syncing_lines_from_model:
+            return
+        if not (0 <= index < len(self._line_items)):
+            return
+        page_w, page_h = self.page_pixel_size()
+        if page_w <= 0 or page_h <= 0:
+            return
+        item = self._line_items[index]
+        p1, p2 = item.endpoints_scene()
+        self.lineMoved.emit(
+            index,
+            p1.x() / page_w, p1.y() / page_h,
+            p2.x() / page_w, p2.y() / page_h,
+        )
+
 
 class _FieldItem(QGraphicsSimpleTextItem):
     def __init__(
@@ -152,17 +193,14 @@ class _FieldItem(QGraphicsSimpleTextItem):
         page_h: float,
         on_moved,
     ) -> None:
-        super().__init__(field.name)
+        # Static fields preview their actual text; CSV fields show the column name.
+        display = field.static_text if field.kind == FieldKind.STATIC and field.static_text else field.name
+        super().__init__(display)
         self._index = index
         self._page_w = page_w
         self._page_h = page_h
         self._on_moved = on_moved
         self.setZValue(1)
-        self.setFlags(
-            QGraphicsItem.GraphicsItemFlag.ItemIsMovable
-            | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
-            | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
-        )
         qfont = QFont(field.font_family, int(field.font_size_pt))
         if field.font_weight == "bold":
             qfont.setBold(True)
@@ -170,7 +208,15 @@ class _FieldItem(QGraphicsSimpleTextItem):
             qfont.setItalic(True)
         self.setFont(qfont)
         self.setBrush(QBrush(QColor(field.color)))
+        # Set position BEFORE enabling ItemSendsGeometryChanges so the initial
+        # programmatic placement doesn't fire the itemChange callback (which
+        # would write back into the model and recurse).
         self.setPos(field.x_pct * page_w, field.y_pct * page_h)
+        self.setFlags(
+            QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+            | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+            | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
+        )
 
     def itemChange(self, change, value):  # type: ignore[override]
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:

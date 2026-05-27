@@ -16,15 +16,17 @@ from PyQt6.QtWidgets import (
 )
 
 from core.csv_loader import load_csv
-from core.field import TextField
+from core.field import FieldKind, TextField
 from core.layout_io import load_into, save as save_layout
 from core.layout_model import LayoutModel
+from core.line import LineElement
 from core.pdf_exporter import PDFExportWorker
 
 from . import strings
 from .canvas_widget import CanvasWidget
 from .export_dialog import ExportDialog
 from .field_editor import FieldEditor
+from .line_editor import LineEditor
 from .page_size_dialog import PageSizeDialog
 from .reference_image_panel import ReferenceImagePanel
 
@@ -50,6 +52,8 @@ class MainWindow(QMainWindow):
 
         self._field_list = QListWidget()
         self._field_editor = FieldEditor()
+        self._line_list = QListWidget()
+        self._line_editor = LineEditor()
         self._reference_panel = ReferenceImagePanel(self._model)
         self._build_side_panels()
 
@@ -61,6 +65,12 @@ class MainWindow(QMainWindow):
         self._field_editor.fieldChanged.connect(self._on_field_edited)
         self._canvas.fieldMoved.connect(self._on_field_moved)
 
+        self._model.linesChanged.connect(self._refresh_line_list)
+        self._model.pageSizeChanged.connect(self._refresh_selected_line_editor)
+        self._line_list.currentRowChanged.connect(self._on_line_selected)
+        self._line_editor.lineChanged.connect(self._on_line_edited)
+        self._canvas.lineMoved.connect(self._on_line_moved)
+
     def _build_side_panels(self) -> None:
         fields_container = QWidget()
         fields_layout = QVBoxLayout(fields_container)
@@ -69,6 +79,14 @@ class MainWindow(QMainWindow):
         fields_dock = QDockWidget("Fields", self)
         fields_dock.setWidget(fields_container)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, fields_dock)
+
+        lines_container = QWidget()
+        lines_layout = QVBoxLayout(lines_container)
+        lines_layout.addWidget(self._line_list, 1)
+        lines_layout.addWidget(self._line_editor, 2)
+        lines_dock = QDockWidget(strings.PANEL_LINES, self)
+        lines_dock.setWidget(lines_container)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, lines_dock)
 
         ref_dock = QDockWidget(strings.PANEL_REFERENCE_IMAGE, self)
         ref_dock.setWidget(self._reference_panel)
@@ -91,8 +109,13 @@ class MainWindow(QMainWindow):
 
         self._add_action(layout_menu, strings.ACTION_PAGE_SIZE, self._edit_page_size)
         self._build_orientation_menu(layout_menu)
-        self._add_action(layout_menu, strings.ACTION_ADD_FIELD, self._add_field)
+        layout_menu.addSeparator()
+        self._add_action(layout_menu, strings.ACTION_ADD_FIELD, self._add_csv_field)
+        self._add_action(layout_menu, strings.ACTION_ADD_STATIC_FIELD, self._add_static_field)
         self._add_action(layout_menu, strings.ACTION_REMOVE_FIELD, self._remove_field)
+        layout_menu.addSeparator()
+        self._add_action(layout_menu, strings.ACTION_ADD_LINE, self._add_line)
+        self._add_action(layout_menu, strings.ACTION_REMOVE_LINE, self._remove_line)
 
         self._add_action(export_menu, strings.ACTION_EXPORT_PDF, self._export_pdf)
 
@@ -153,7 +176,6 @@ class MainWindow(QMainWindow):
         if not path:
             return
         self._model.set_reference_image_path(Path(path))
-        # New image: fit to page preserving native aspect ratio.
         self._reference_panel.fit_to_page()
 
     def _load_csv(self) -> None:
@@ -167,10 +189,10 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Error", strings.ERROR_CSV_LOAD.format(error=exc))
             return
-        existing = {f.name for f in self._model.fields}
+        existing_csv = {f.name for f in self._model.fields if f.kind == FieldKind.CSV}
         for header in self._csv_headers:
-            if header not in existing:
-                self._model.add_field(TextField(name=header))
+            if header not in existing_csv:
+                self._model.add_field(TextField(name=header, kind=FieldKind.CSV))
 
     # ---------- Layout ops ----------
 
@@ -179,13 +201,33 @@ class MainWindow(QMainWindow):
         if dlg.exec() == dlg.DialogCode.Accepted:
             self._model.set_page_size(dlg.page_size())
 
-    def _add_field(self) -> None:
-        self._model.add_field(TextField(name=f"field_{len(self._model.fields) + 1}"))
+    def _add_csv_field(self) -> None:
+        self._model.add_field(TextField(
+            name=f"field_{len(self._model.fields) + 1}",
+            kind=FieldKind.CSV,
+        ))
+
+    def _add_static_field(self) -> None:
+        idx = self._model.add_field(TextField(
+            name=f"text_{len(self._model.fields) + 1}",
+            kind=FieldKind.STATIC,
+            static_text="Sample text",
+        ))
+        self._field_list.setCurrentRow(idx)
 
     def _remove_field(self) -> None:
         idx = self._field_list.currentRow()
         if idx >= 0:
             self._model.remove_field(idx)
+
+    def _add_line(self) -> None:
+        idx = self._model.add_line(LineElement())
+        self._line_list.setCurrentRow(idx)
+
+    def _remove_line(self) -> None:
+        idx = self._line_list.currentRow()
+        if idx >= 0:
+            self._model.remove_line(idx)
 
     # ---------- Export ----------
 
@@ -227,7 +269,8 @@ class MainWindow(QMainWindow):
         current = self._field_list.currentRow()
         self._field_list.clear()
         for f in self._model.fields:
-            self._field_list.addItem(f.name)
+            prefix = "★ " if f.kind == FieldKind.STATIC else ""
+            self._field_list.addItem(f"{prefix}{f.name}")
         if 0 <= current < self._field_list.count():
             self._field_list.setCurrentRow(current)
 
@@ -250,10 +293,51 @@ class MainWindow(QMainWindow):
             return
         f = fields[index]
         updated = TextField(
-            name=f.name, x_pct=x_pct, y_pct=y_pct,
+            name=f.name, kind=f.kind, static_text=f.static_text,
+            x_pct=x_pct, y_pct=y_pct,
             width_pct=f.width_pct, height_pct=f.height_pct,
             font_family=f.font_family, font_size_pt=f.font_size_pt,
             font_weight=f.font_weight, font_style=f.font_style,
             color=f.color, alignment=f.alignment,
         )
         self._model.update_field(index, updated)
+
+    # ---------- Line list / editor ----------
+
+    def _refresh_line_list(self) -> None:
+        current = self._line_list.currentRow()
+        self._line_list.clear()
+        for i, _ln in enumerate(self._model.lines):
+            self._line_list.addItem(f"Line {i + 1}")
+        if 0 <= current < self._line_list.count():
+            self._line_list.setCurrentRow(current)
+
+    def _on_line_selected(self, row: int) -> None:
+        lines = self._model.lines
+        if 0 <= row < len(lines):
+            self._line_editor.set_line(lines[row], self._model.page_size)
+        else:
+            self._line_editor.set_line(None, None)
+
+    def _refresh_selected_line_editor(self) -> None:
+        row = self._line_list.currentRow()
+        if row >= 0:
+            self._on_line_selected(row)
+
+    def _on_line_edited(self, line: LineElement) -> None:
+        idx = self._line_list.currentRow()
+        if idx < 0:
+            return
+        self._model.update_line(idx, line)
+
+    def _on_line_moved(
+        self, index: int, x1_pct: float, y1_pct: float, x2_pct: float, y2_pct: float
+    ) -> None:
+        lines = self._model.lines
+        if not (0 <= index < len(lines)):
+            return
+        ln = lines[index]
+        self._model.update_line(index, LineElement(
+            x1_pct=x1_pct, y1_pct=y1_pct, x2_pct=x2_pct, y2_pct=y2_pct,
+            thickness_pt=ln.thickness_pt, color=ln.color,
+        ))

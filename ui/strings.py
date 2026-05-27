@@ -19,8 +19,11 @@ ACTION_QUIT = "Quit"
 
 # Layout actions
 ACTION_PAGE_SIZE = "Page Size..."
-ACTION_ADD_FIELD = "Add Field"
+ACTION_ADD_FIELD = "Add CSV Field"
+ACTION_ADD_STATIC_FIELD = "Add Fixed Text"
 ACTION_REMOVE_FIELD = "Remove Selected Field"
+ACTION_ADD_LINE = "Add Line"
+ACTION_REMOVE_LINE = "Remove Selected Line"
 MENU_ORIENTATION = "Orientation"
 ACTION_ORIENTATION_PORTRAIT = "Portrait"
 ACTION_ORIENTATION_LANDSCAPE = "Landscape"
@@ -31,13 +34,27 @@ EXPORT_MODE_SINGLE = "Single PDF (all records)"
 EXPORT_MODE_PER_RECORD = "One PDF per record"
 
 # Field editor
-LABEL_FIELD_NAME = "Name (CSV column)"
+LABEL_FIELD_KIND = "Source"
+FIELD_KIND_CSV = "CSV column"
+FIELD_KIND_STATIC = "Fixed text"
+LABEL_FIELD_NAME = "CSV column"
+LABEL_STATIC_NAME = "Label"
+LABEL_STATIC_TEXT = "Text"
 LABEL_FONT_FAMILY = "Font"
 LABEL_FONT_SIZE = "Size (pt)"
 LABEL_FONT_WEIGHT = "Weight"
 LABEL_FONT_STYLE = "Style"
 LABEL_COLOR = "Color"
 LABEL_ALIGNMENT = "Alignment"
+
+# Line editor
+PANEL_LINES = "Lines"
+LABEL_LINE_THICKNESS = "Thickness (pt)"
+LABEL_LINE_COLOR = "Color"
+LABEL_LINE_X1 = "X1"
+LABEL_LINE_Y1 = "Y1"
+LABEL_LINE_X2 = "X2"
+LABEL_LINE_Y2 = "Y2"
 
 # Reference image panel
 PANEL_REFERENCE_IMAGE = "Reference Image"

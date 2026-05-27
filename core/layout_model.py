@@ -7,6 +7,7 @@ from typing import Literal, Optional
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from .field import TextField
+from .line import LineElement
 from .page_size import PageSize
 from .reference_transform import ReferenceTransform
 
@@ -73,6 +74,8 @@ class LayoutModel(QObject):
     referenceTransformChanged = pyqtSignal()
     fieldsChanged = pyqtSignal()
     fieldUpdated = pyqtSignal(int)
+    linesChanged = pyqtSignal()
+    lineUpdated = pyqtSignal(int)
     orientationChanged = pyqtSignal()
 
     def __init__(self) -> None:
@@ -81,6 +84,7 @@ class LayoutModel(QObject):
         self._reference_image_path: Optional[Path] = None
         self._reference_transform: ReferenceTransform = ReferenceTransform()
         self._fields: list[TextField] = []
+        self._lines: list[LineElement] = []
 
     @property
     def page_size(self) -> PageSize:
@@ -129,16 +133,41 @@ class LayoutModel(QObject):
         self._fields = list(fields)
         self.fieldsChanged.emit()
 
+    @property
+    def lines(self) -> list[LineElement]:
+        return list(self._lines)
+
+    def add_line(self, line: LineElement) -> int:
+        self._lines.append(line)
+        self.linesChanged.emit()
+        return len(self._lines) - 1
+
+    def remove_line(self, index: int) -> None:
+        if 0 <= index < len(self._lines):
+            self._lines.pop(index)
+            self.linesChanged.emit()
+
+    def update_line(self, index: int, line: LineElement) -> None:
+        if 0 <= index < len(self._lines):
+            self._lines[index] = line
+            self.lineUpdated.emit(index)
+
+    def replace_lines(self, lines: list[LineElement]) -> None:
+        self._lines = list(lines)
+        self.linesChanged.emit()
+
     def reset(self) -> None:
         """Restore defaults without replacing the model instance."""
         self._page_size = PageSize.us_letter()
         self._reference_image_path = None
         self._reference_transform = ReferenceTransform()
         self._fields = []
+        self._lines = []
         self.pageSizeChanged.emit()
         self.referenceImageChanged.emit()
         self.referenceTransformChanged.emit()
         self.fieldsChanged.emit()
+        self.linesChanged.emit()
         self.orientationChanged.emit()
 
     # ---------- orientation ----------
@@ -170,12 +199,30 @@ class LayoutModel(QObject):
                 else _rotate_box_ccw(f.x_pct, f.y_pct, f.width_pct, f.height_pct)
             )
             new_fields.append(TextField(
-                name=f.name, x_pct=fx, y_pct=fy, width_pct=fw, height_pct=fh,
+                name=f.name, kind=f.kind, static_text=f.static_text,
+                x_pct=fx, y_pct=fy, width_pct=fw, height_pct=fh,
                 font_family=f.font_family, font_size_pt=f.font_size_pt,
                 font_weight=f.font_weight, font_style=f.font_style,
                 color=f.color, alignment=f.alignment,
             ))
         self._fields = new_fields
+
+        # Line endpoints — same unit-square point rotation (page dims cancel).
+        new_lines: list[LineElement] = []
+        for ln in self._lines:
+            x1, y1 = (
+                (1.0 - ln.y1_pct, ln.x1_pct) if cw
+                else (ln.y1_pct, 1.0 - ln.x1_pct)
+            )
+            x2, y2 = (
+                (1.0 - ln.y2_pct, ln.x2_pct) if cw
+                else (ln.y2_pct, 1.0 - ln.x2_pct)
+            )
+            new_lines.append(LineElement(
+                x1_pct=x1, y1_pct=y1, x2_pct=x2, y2_pct=y2,
+                thickness_pt=ln.thickness_pt, color=ln.color,
+            ))
+        self._lines = new_lines
 
         # Swap page dimensions.
         self._page_size = PageSize(
@@ -188,4 +235,5 @@ class LayoutModel(QObject):
         self.pageSizeChanged.emit()
         self.referenceTransformChanged.emit()
         self.fieldsChanged.emit()
+        self.linesChanged.emit()
         self.orientationChanged.emit()

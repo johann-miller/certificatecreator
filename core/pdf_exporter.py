@@ -7,8 +7,9 @@ from typing import Literal
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from .field import TextField
+from .field import FieldKind, TextField
 from .layout_model import LayoutModel
+from .line import LineElement
 
 
 ExportMode = Literal["single_pdf", "one_pdf_per_record"]
@@ -33,36 +34,48 @@ def _field_html(field: TextField, value: str) -> str:
 
 
 def build_html(model: LayoutModel, row: dict[str, str]) -> str:
-    """Build an HTML document for a single record."""
+    """Build an HTML document for a single record.
+
+    The reference image is intentionally NOT included — it's a design guide
+    for placement on the canvas only.
+    """
     w_mm, h_mm = model.page_size.to_mm()
-    fields_html = "".join(
-        _field_html(f, row.get(f.name, "")) for f in model.fields
-    )
-    ref = model.reference_image_path
-    ref_html = ""
-    if ref is not None:
-        t = model.reference_transform
-        ref_html = (
-            f'<img src="{ref.as_uri()}" style="'
-            f'position:absolute;'
-            f'left:{t.x_pct * 100:.4f}%;'
-            f'top:{t.y_pct * 100:.4f}%;'
-            f'width:{t.width_pct * 100:.4f}%;'
-            f'height:{t.height_pct * 100:.4f}%;'
-            f'transform-origin:center center;'
-            f'transform:rotate({t.rotation_deg:.4f}deg);'
-            f'z-index:0;" />'
-        )
+    fields_html = "".join(_field_html(f, _field_value(f, row)) for f in model.fields)
+    lines_html = "".join(_line_html(line) for line in model.lines)
     return f"""<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
   @page {{ size: {w_mm}mm {h_mm}mm; margin: 0; }}
   html, body {{ margin: 0; padding: 0; }}
   .page {{ position: relative; width: {w_mm}mm; height: {h_mm}mm; }}
-  .fields {{ position: absolute; inset: 0; z-index: 1; }}
 </style></head>
-<body><div class="page">{ref_html}<div class="fields">{fields_html}</div></div></body>
+<body><div class="page">{lines_html}{fields_html}</div></body>
 </html>"""
+
+
+def _field_value(field: TextField, row: dict[str, str]) -> str:
+    if field.kind == FieldKind.STATIC:
+        return field.static_text
+    return row.get(field.name, "")
+
+
+def _line_html(line: "LineElement") -> str:
+    """Render a line as an absolutely-positioned thin div between two points."""
+    import math
+
+    x1 = line.x1_pct * 100
+    y1 = line.y1_pct * 100
+    x2 = line.x2_pct * 100
+    y2 = line.y2_pct * 100
+    # Use an SVG line for crisp stroke at any angle.
+    return (
+        f'<svg style="position:absolute;inset:0;width:100%;height:100%;'
+        f'overflow:visible;pointer-events:none;" preserveAspectRatio="none" '
+        f'viewBox="0 0 100 100">'
+        f'<line x1="{x1:.4f}" y1="{y1:.4f}" x2="{x2:.4f}" y2="{y2:.4f}" '
+        f'stroke="{line.color}" stroke-width="{line.thickness_pt}" '
+        f'vector-effect="non-scaling-stroke" /></svg>'
+    )
 
 
 def render_pdf(html_str: str, output_path: Path) -> None:

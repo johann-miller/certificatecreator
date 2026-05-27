@@ -7,6 +7,7 @@ from typing import Any
 
 from .field import TextField
 from .layout_model import LayoutModel
+from .line import LineElement
 from .page_size import PageSize, Unit
 from .reference_transform import ReferenceTransform
 
@@ -25,6 +26,7 @@ def to_dict(model: LayoutModel) -> dict[str, Any]:
         ),
         "reference_transform": model.reference_transform.to_dict(),
         "fields": [f.to_dict() for f in model.fields],
+        "lines": [ln.to_dict() for ln in model.lines],
     }
 
 
@@ -50,3 +52,4 @@ def load_into(model: LayoutModel, path: Path) -> None:
     if "reference_transform" in data:
         model.set_reference_transform(ReferenceTransform.from_dict(data["reference_transform"]))
     model.replace_fields([TextField.from_dict(f) for f in data.get("fields", [])])
+    model.replace_lines([LineElement.from_dict(ln) for ln in data.get("lines", [])])
