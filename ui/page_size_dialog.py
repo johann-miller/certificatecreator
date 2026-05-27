@@ -64,11 +64,9 @@ class PageSizeDialog(QDialog):
         self._initialize_from(current)
 
     def _initialize_from(self, size: PageSize) -> None:
-        a4 = PageSize.a4()
-        letter = PageSize.us_letter()
-        if (size.width, size.height, size.unit) == (a4.width, a4.height, a4.unit):
+        if _matches_preset(size, PageSize.a4()):
             self._rb_a4.setChecked(True)
-        elif (size.width, size.height, size.unit) == (letter.width, letter.height, letter.unit):
+        elif _matches_preset(size, PageSize.us_letter()):
             self._rb_letter.setChecked(True)
         else:
             self._rb_custom.setChecked(True)
@@ -102,3 +100,13 @@ class PageSizeDialog(QDialog):
 
     def page_size(self) -> PageSize:
         return self._result
+
+
+def _matches_preset(size: PageSize, preset: PageSize) -> bool:
+    """True if size matches the preset in either orientation."""
+    if size.unit != preset.unit:
+        return False
+    return (
+        (size.width, size.height) == (preset.width, preset.height)
+        or (size.width, size.height) == (preset.height, preset.width)
+    )

@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (
     QDockWidget,
     QFileDialog,
@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         self._add_action(file_menu, strings.ACTION_QUIT, self.close)
 
         self._add_action(layout_menu, strings.ACTION_PAGE_SIZE, self._edit_page_size)
+        self._build_orientation_menu(layout_menu)
         self._add_action(layout_menu, strings.ACTION_ADD_FIELD, self._add_field)
         self._add_action(layout_menu, strings.ACTION_REMOVE_FIELD, self._remove_field)
 
@@ -100,6 +101,25 @@ class MainWindow(QMainWindow):
         action.triggered.connect(slot)
         menu.addAction(action)
         return action
+
+    def _build_orientation_menu(self, parent_menu) -> None:
+        submenu = parent_menu.addMenu(strings.MENU_ORIENTATION)
+        group = QActionGroup(self)
+        group.setExclusive(True)
+        self._portrait_action = QAction(strings.ACTION_ORIENTATION_PORTRAIT, self, checkable=True)
+        self._landscape_action = QAction(strings.ACTION_ORIENTATION_LANDSCAPE, self, checkable=True)
+        for act in (self._portrait_action, self._landscape_action):
+            group.addAction(act)
+            submenu.addAction(act)
+        self._portrait_action.triggered.connect(lambda: self._model.set_orientation("portrait"))
+        self._landscape_action.triggered.connect(lambda: self._model.set_orientation("landscape"))
+        self._model.orientationChanged.connect(self._sync_orientation_actions)
+        self._sync_orientation_actions()
+
+    def _sync_orientation_actions(self) -> None:
+        is_landscape = self._model.orientation() == "landscape"
+        self._landscape_action.setChecked(is_landscape)
+        self._portrait_action.setChecked(not is_landscape)
 
     # ---------- File ops ----------
 

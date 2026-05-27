@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
@@ -11,12 +11,69 @@ from .page_size import PageSize
 from .reference_transform import ReferenceTransform
 
 
+Orientation = Literal["portrait", "landscape"]
+
+
+def _rotate_box_cw(x: float, y: float, w: float, h: float) -> tuple[float, float, float, float]:
+    """Rotate a unit-square box 90° clockwise. Returns (x, y, w, h).
+
+    For boxes that rotate physically with the paper (e.g., text fields with no
+    rotation_deg): the new axis-aligned dimensions are the swapped old ones.
+    """
+    return (1.0 - y - h, x, h, w)
+
+
+def _rotate_box_ccw(x: float, y: float, w: float, h: float) -> tuple[float, float, float, float]:
+    """Rotate a unit-square box 90° counter-clockwise."""
+    return (y, 1.0 - x - w, h, w)
+
+
+def _rotate_image_transform(
+    t: "ReferenceTransform",
+    page_w: float,
+    page_h: float,
+    cw: bool,
+) -> "ReferenceTransform":
+    """Rotate the reference image 90° around page center.
+
+    Unlike fields, the image's box represents its UN-rotated bounds and the
+    visual rotation lives in rotation_deg. So when the page rotates with the
+    image attached, the image's absolute pre-rotation dimensions are
+    preserved and rotation_deg picks up the extra ±90°. width_pct/height_pct
+    re-normalize against the new (swapped) page dims, which can push them
+    past 1.0 — the rotation brings the visual bounds back onto the page.
+    """
+    img_w_abs = t.width_pct * page_w
+    img_h_abs = t.height_pct * page_h
+    cx_abs = t.x_pct * page_w + img_w_abs / 2
+    cy_abs = t.y_pct * page_h + img_h_abs / 2
+
+    if cw:
+        new_cx_abs = page_h - cy_abs
+        new_cy_abs = cx_abs
+    else:
+        new_cx_abs = cy_abs
+        new_cy_abs = page_w - cx_abs
+
+    new_page_w = page_h
+    new_page_h = page_w
+    return ReferenceTransform(
+        x_pct=(new_cx_abs - img_w_abs / 2) / new_page_w,
+        y_pct=(new_cy_abs - img_h_abs / 2) / new_page_h,
+        width_pct=img_w_abs / new_page_w,
+        height_pct=img_h_abs / new_page_h,
+        rotation_deg=t.rotation_deg + (90.0 if cw else -90.0),
+        lock_aspect=t.lock_aspect,
+    )
+
+
 class LayoutModel(QObject):
     pageSizeChanged = pyqtSignal()
     referenceImageChanged = pyqtSignal()
     referenceTransformChanged = pyqtSignal()
     fieldsChanged = pyqtSignal()
     fieldUpdated = pyqtSignal(int)
+    orientationChanged = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -82,3 +139,53 @@ class LayoutModel(QObject):
         self.referenceImageChanged.emit()
         self.referenceTransformChanged.emit()
         self.fieldsChanged.emit()
+        self.orientationChanged.emit()
+
+    # ---------- orientation ----------
+
+    def orientation(self) -> Orientation:
+        return "landscape" if self._page_size.width > self._page_size.height else "portrait"
+
+    def set_orientation(self, target: Orientation) -> None:
+        """Swap orientation. Page width/height swap, and reference image +
+        field boxes rotate 90° in unit-square space so they stay anchored to
+        the same point on the (now rotated) page."""
+        if self.orientation() == target:
+            return
+        cw = target == "landscape"  # portrait → landscape rotates content CW
+        page_w = self._page_size.width
+        page_h = self._page_size.height
+
+        # Reference image — preserves absolute dimensions, picks up ±90° rotation.
+        self._reference_transform = _rotate_image_transform(
+            self._reference_transform, page_w, page_h, cw
+        )
+
+        # Field boxes.
+        new_fields: list[TextField] = []
+        for f in self._fields:
+            fx, fy, fw, fh = (
+                _rotate_box_cw(f.x_pct, f.y_pct, f.width_pct, f.height_pct)
+                if cw
+                else _rotate_box_ccw(f.x_pct, f.y_pct, f.width_pct, f.height_pct)
+            )
+            new_fields.append(TextField(
+                name=f.name, x_pct=fx, y_pct=fy, width_pct=fw, height_pct=fh,
+                font_family=f.font_family, font_size_pt=f.font_size_pt,
+                font_weight=f.font_weight, font_style=f.font_style,
+                color=f.color, alignment=f.alignment,
+            ))
+        self._fields = new_fields
+
+        # Swap page dimensions.
+        self._page_size = PageSize(
+            self._page_size.height,
+            self._page_size.width,
+            self._page_size.unit,
+            self._page_size.dpi,
+        )
+
+        self.pageSizeChanged.emit()
+        self.referenceTransformChanged.emit()
+        self.fieldsChanged.emit()
+        self.orientationChanged.emit()

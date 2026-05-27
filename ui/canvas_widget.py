@@ -61,7 +61,10 @@ class CanvasWidget(QGraphicsView):
             QPen(QColor("#444"), 1),
             QBrush(QColor("white")),
         )
-        self._scene.setSceneRect(-40, -40, w + 80, h + 80)
+        # Generous margin so a reference image whose box extends past the
+        # page (e.g., after orientation toggle) stays visible.
+        margin = max(w, h) * 0.5
+        self._scene.setSceneRect(-margin, -margin, w + 2 * margin, h + 2 * margin)
         self._rebuild_reference()
         self._rebuild_fields()
 

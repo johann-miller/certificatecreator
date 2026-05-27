@@ -21,6 +21,9 @@ ACTION_QUIT = "Quit"
 ACTION_PAGE_SIZE = "Page Size..."
 ACTION_ADD_FIELD = "Add Field"
 ACTION_REMOVE_FIELD = "Remove Selected Field"
+MENU_ORIENTATION = "Orientation"
+ACTION_ORIENTATION_PORTRAIT = "Portrait"
+ACTION_ORIENTATION_LANDSCAPE = "Landscape"
 
 # Export
 ACTION_EXPORT_PDF = "Export PDF..."
