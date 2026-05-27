@@ -40,18 +40,35 @@ def build_html(model: LayoutModel, row: dict[str, str]) -> str:
     The reference image is intentionally NOT included — it's a design guide
     for placement on the canvas only.
     """
+    return _build_html(model, [row])
+
+
+def build_multi_html(model: LayoutModel, rows: list[dict[str, str]]) -> str:
+    """Build a single HTML doc with one paginated page per row.
+
+    WeasyPrint sees each ``.page`` div as its own PDF page because of
+    ``break-after: page``.
+    """
+    return _build_html(model, rows)
+
+
+def _build_html(model: LayoutModel, rows: list[dict[str, str]]) -> str:
     w_mm, h_mm = model.page_size.to_mm()
-    fields_html = "".join(_field_html(f, _field_value(f, row)) for f in model.fields)
-    lines_html = "".join(_line_html(line) for line in model.lines)
+    pages = []
+    for row in rows:
+        fields_html = "".join(_field_html(f, _field_value(f, row)) for f in model.fields)
+        lines_html = "".join(_line_html(line) for line in model.lines)
+        pages.append(f'<div class="page">{lines_html}{fields_html}</div>')
     return f"""<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
   {font_manager.font_face_css()}
   @page {{ size: {w_mm}mm {h_mm}mm; margin: 0; }}
   html, body {{ margin: 0; padding: 0; }}
-  .page {{ position: relative; width: {w_mm}mm; height: {h_mm}mm; }}
+  .page {{ position: relative; width: {w_mm}mm; height: {h_mm}mm; overflow: hidden; break-after: page; }}
+  .page:last-child {{ break-after: auto; }}
 </style></head>
-<body><div class="page">{lines_html}{fields_html}</div></body>
+<body>{''.join(pages)}</body>
 </html>"""
 
 
@@ -118,16 +135,10 @@ class PDFExportWorker(QThread):
                     written.append(out)
                     self.progress.emit(i + 1, total)
             else:
-                # Single PDF: concatenate HTML pages.
-                pages = [build_html(self._model, row) for row in self._rows]
-                # Naive concat — WeasyPrint will treat each <html> as one doc.
-                # For multi-page output we render each then merge with pypdf,
-                # but for the scaffold we render the first page only.
-                # TODO: implement multi-page merge.
-                if pages:
-                    out = self._output_dir / f"{self._pattern.format(index=0)}.pdf"
-                    render_pdf(pages[0], out)
-                    written.append(out)
+                # Single PDF: one HTML doc, WeasyPrint paginates the .page divs.
+                out = self._output_dir / f"{self._single_filename()}.pdf"
+                render_pdf(build_multi_html(self._model, self._rows), out)
+                written.append(out)
                 self.progress.emit(total, total)
             self.finished_ok.emit(written)
         except Exception as exc:  # noqa: BLE001 — surface to UI
@@ -138,3 +149,13 @@ class PDFExportWorker(QThread):
             return self._pattern.format(index=index, **row)
         except (KeyError, IndexError):
             return f"record_{index}"
+
+    def _single_filename(self) -> str:
+        """For single-PDF mode: substitute {index} with 'all' so the default
+        pattern still produces a reasonable name; otherwise honor the pattern."""
+        pattern = self._pattern.replace("{index}", "all")
+        try:
+            row = self._rows[0] if self._rows else {}
+            return pattern.format(**row)
+        except (KeyError, IndexError):
+            return "all_records"
