@@ -4,13 +4,15 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction, QActionGroup
+from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QDockWidget,
     QFileDialog,
+    QHBoxLayout,
     QListWidget,
     QMainWindow,
     QMessageBox,
+    QPushButton,
     QStyle,
     QToolBar,
     QVBoxLayout,
@@ -78,6 +80,12 @@ class MainWindow(QMainWindow):
         fields_container = QWidget()
         fields_layout = QVBoxLayout(fields_container)
         fields_layout.addWidget(self._field_list, 1)
+        field_btn_row = QHBoxLayout()
+        field_delete = QPushButton(strings.ACTION_DELETE)
+        field_delete.clicked.connect(self._remove_field)
+        field_btn_row.addStretch(1)
+        field_btn_row.addWidget(field_delete)
+        fields_layout.addLayout(field_btn_row)
         fields_layout.addWidget(self._field_editor, 2)
         fields_dock = QDockWidget("Fields", self)
         fields_dock.setWidget(fields_container)
@@ -86,6 +94,12 @@ class MainWindow(QMainWindow):
         lines_container = QWidget()
         lines_layout = QVBoxLayout(lines_container)
         lines_layout.addWidget(self._line_list, 1)
+        line_btn_row = QHBoxLayout()
+        line_delete = QPushButton(strings.ACTION_DELETE)
+        line_delete.clicked.connect(self._remove_line)
+        line_btn_row.addStretch(1)
+        line_btn_row.addWidget(line_delete)
+        lines_layout.addLayout(line_btn_row)
         lines_layout.addWidget(self._line_editor, 2)
         lines_dock = QDockWidget(strings.PANEL_LINES, self)
         lines_dock.setWidget(lines_container)
@@ -94,6 +108,15 @@ class MainWindow(QMainWindow):
         ref_dock = QDockWidget(strings.PANEL_REFERENCE_IMAGE, self)
         ref_dock.setWidget(self._reference_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, ref_dock)
+
+        # Delete-key shortcuts scoped to each list.
+        for widget, slot in (
+            (self._field_list, self._remove_field),
+            (self._line_list, self._remove_line),
+        ):
+            sc = QShortcut(QKeySequence(Qt.Key.Key_Delete), widget)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(slot)
 
     def _build_menus(self) -> None:
         menubar = self.menuBar()
@@ -381,4 +404,5 @@ class MainWindow(QMainWindow):
         self._model.update_line(index, LineElement(
             x1_pct=x1_pct, y1_pct=y1_pct, x2_pct=x2_pct, y2_pct=y2_pct,
             thickness_pt=ln.thickness_pt, color=ln.color,
+            center_on_page_h=ln.center_on_page_h,
         ))

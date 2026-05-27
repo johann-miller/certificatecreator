@@ -14,6 +14,9 @@ class LineElement:
     y2_pct: float = 0.5
     thickness_pt: float = 1.0
     color: str = "#000000"
+    # When True, the line's horizontal midpoint is pinned to the page center
+    # at render time (length is preserved); endpoint x's mirror around 0.5.
+    center_on_page_h: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

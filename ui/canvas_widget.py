@@ -189,6 +189,8 @@ class CanvasWidget(QGraphicsView):
                 QPointF(line.x2_pct * page_w, line.y2_pct * page_h),
                 line.thickness_pt,
                 line.color,
+                center_on_page_h=line.center_on_page_h,
+                page_w=page_w,
             )
             item.geometryChanged.connect(lambda idx=index: self._on_line_geometry_changed(idx))
             self._scene.addItem(item)

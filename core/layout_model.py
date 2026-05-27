@@ -229,6 +229,7 @@ class LayoutModel(QObject):
             new_lines.append(LineElement(
                 x1_pct=x1, y1_pct=y1, x2_pct=x2, y2_pct=y2,
                 thickness_pt=ln.thickness_pt, color=ln.color,
+                center_on_page_h=ln.center_on_page_h,
             ))
         self._lines = new_lines
 

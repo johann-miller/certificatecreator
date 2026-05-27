@@ -89,14 +89,18 @@ def _field_value(field: TextField, row: dict[str, str]) -> str:
 
 
 def _line_html(line: "LineElement") -> str:
-    """Render a line as an absolutely-positioned thin div between two points."""
-    import math
-
-    x1 = line.x1_pct * 100
+    """Render a line as an SVG <line>. When center_on_page_h is set, the
+    endpoints are recomputed at render time so the midpoint sits at x=50%
+    (length preserved, direction preserved)."""
+    x1_pct, x2_pct = line.x1_pct, line.x2_pct
+    if line.center_on_page_h:
+        signed_len = x2_pct - x1_pct
+        x1_pct = 0.5 - signed_len / 2
+        x2_pct = 0.5 + signed_len / 2
+    x1 = x1_pct * 100
     y1 = line.y1_pct * 100
-    x2 = line.x2_pct * 100
+    x2 = x2_pct * 100
     y2 = line.y2_pct * 100
-    # Use an SVG line for crisp stroke at any angle.
     return (
         f'<svg style="position:absolute;inset:0;width:100%;height:100%;'
         f'overflow:visible;pointer-events:none;" preserveAspectRatio="none" '

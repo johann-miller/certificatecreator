@@ -42,17 +42,35 @@ class LineItem(QGraphicsObject):
 
     geometryChanged = pyqtSignal()
 
-    def __init__(self, p1_scene: QPointF, p2_scene: QPointF, thickness: float, color: str) -> None:
+    def __init__(
+        self,
+        p1_scene: QPointF,
+        p2_scene: QPointF,
+        thickness: float,
+        color: str,
+        center_on_page_h: bool = False,
+        page_w: float = 0.0,
+    ) -> None:
         super().__init__()
-        # Store as scene-coord points internally, then split into pos + local offsets.
-        mid = QPointF((p1_scene.x() + p2_scene.x()) / 2, (p1_scene.y() + p2_scene.y()) / 2)
-        self._p1_local = p1_scene - mid
-        self._p2_local = p2_scene - mid
+        self._center_h = bool(center_on_page_h)
+        self._page_w = float(page_w)
         self._thickness = float(thickness)
         self._color = color
         self._drag: Optional[_DragState] = None
 
-        self.setPos(mid)
+        if self._center_h and self._page_w > 0:
+            # Force centering: pos.x sits at page center; locals mirror around 0.
+            length_x = p2_scene.x() - p1_scene.x()  # signed, preserves left/right
+            mid_y = (p1_scene.y() + p2_scene.y()) / 2
+            self.setPos(QPointF(self._page_w / 2, mid_y))
+            self._p1_local = QPointF(-length_x / 2, p1_scene.y() - mid_y)
+            self._p2_local = QPointF(length_x / 2, p2_scene.y() - mid_y)
+        else:
+            mid = QPointF((p1_scene.x() + p2_scene.x()) / 2, (p1_scene.y() + p2_scene.y()) / 2)
+            self.setPos(mid)
+            self._p1_local = p1_scene - mid
+            self._p2_local = p2_scene - mid
+
         self.setFlags(
             QGraphicsItem.GraphicsItemFlag.ItemIsMovable
             | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
@@ -146,16 +164,32 @@ class LineItem(QGraphicsObject):
             super().mouseMoveEvent(event)
             self.geometryChanged.emit()
             return
-        # Drag a single endpoint. Compute new local position from mouse.
         new_local = self.mapFromScene(event.scenePos())
         self.prepareGeometryChange()
         if self._drag.endpoint == _Endpoint.P1:
             self._p1_local = new_local
+            if self._center_h:
+                # Mirror the other endpoint's x around the local origin so the
+                # line stays horizontally centered around pos (= page center).
+                self._p2_local = QPointF(-new_local.x(), self._p2_local.y())
         else:
             self._p2_local = new_local
+            if self._center_h:
+                self._p1_local = QPointF(-new_local.x(), self._p1_local.y())
         self.update()
         self.geometryChanged.emit()
         event.accept()
+
+    def itemChange(self, change, value):  # type: ignore[override]
+        if (
+            change == QGraphicsItem.GraphicsItemChange.ItemPositionChange
+            and self._center_h
+            and self._page_w > 0
+            and isinstance(value, QPointF)
+        ):
+            # Body drag: lock x to the page center.
+            value = QPointF(self._page_w / 2, value.y())
+        return super().itemChange(change, value)
 
     def mouseReleaseEvent(self, event: QGraphicsSceneMouseEvent) -> None:
         self._drag = None
