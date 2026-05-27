@@ -7,6 +7,7 @@ from typing import Literal
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from . import font_manager
 from .field import FieldKind, TextField
 from .layout_model import LayoutModel
 from .line import LineElement
@@ -45,6 +46,7 @@ def build_html(model: LayoutModel, row: dict[str, str]) -> str:
     return f"""<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
+  {font_manager.font_face_css()}
   @page {{ size: {w_mm}mm {h_mm}mm; margin: 0; }}
   html, body {{ margin: 0; padding: 0; }}
   .page {{ position: relative; width: {w_mm}mm; height: {h_mm}mm; }}

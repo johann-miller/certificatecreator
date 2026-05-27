@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core import font_manager
 from core.field import FieldKind, TextField
 from . import strings
 
@@ -33,7 +34,12 @@ class FieldEditor(QWidget):
         self._static_text = QLineEdit()
         self._font_family = QComboBox()
         self._font_family.setEditable(True)
-        self._font_family.addItems(["Helvetica", "Arial", "Times New Roman", "Courier"])
+        # Bundled (calligraphic + serif) come first so they're easy to find;
+        # the full system list follows.
+        bundled = font_manager.registered_families()
+        all_fams = font_manager.all_families()
+        ordered = bundled + [f for f in all_fams if f not in bundled]
+        self._font_family.addItems(ordered)
         self._font_size = QDoubleSpinBox()
         self._font_size.setRange(4.0, 400.0)
         self._font_size.setDecimals(1)
