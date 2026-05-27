@@ -1,0 +1,4 @@
+PyQt6>=6.6
+weasyprint>=60
+Pillow>=10
+PyMuPDF>=1.24

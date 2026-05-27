@@ -1,0 +1,177 @@
+"""Design canvas. Reference image is interactive (move/resize/rotate); fields sit above."""
+from __future__ import annotations
+
+from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QFont, QPen
+from PyQt6.QtWidgets import (
+    QGraphicsItem,
+    QGraphicsRectItem,
+    QGraphicsScene,
+    QGraphicsSimpleTextItem,
+    QGraphicsView,
+)
+
+from core.field import TextField
+from core.image_loader import load_reference_pixmap
+from core.layout_model import LayoutModel
+from core.reference_transform import ReferenceTransform
+
+from .reference_image_item import ReferenceImageItem
+
+
+CANVAS_BASE_WIDTH = 900  # pixels — page rendered at this width on screen
+
+
+class CanvasWidget(QGraphicsView):
+    fieldSelected = pyqtSignal(int)
+    fieldMoved = pyqtSignal(int, float, float)
+
+    def __init__(self, model: LayoutModel) -> None:
+        super().__init__()
+        self._model = model
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self.setBackgroundBrush(QBrush(QColor("#cccccc")))
+
+        self._page_rect_item: QGraphicsRectItem | None = None
+        self._ref_item: ReferenceImageItem | None = None
+        self._field_items: list[_FieldItem] = []
+        self._syncing_ref_from_model = False
+
+        self._model.pageSizeChanged.connect(self._rebuild_page)
+        self._model.referenceImageChanged.connect(self._rebuild_reference)
+        self._model.referenceTransformChanged.connect(self._sync_reference_from_model)
+        self._model.fieldsChanged.connect(self._rebuild_fields)
+        self._model.fieldUpdated.connect(lambda _i: self._rebuild_fields())
+
+        self._rebuild_page()
+
+    def page_pixel_size(self) -> tuple[float, float]:
+        w_mm, h_mm = self._model.page_size.to_mm()
+        ratio = h_mm / w_mm if w_mm else 1.0
+        return CANVAS_BASE_WIDTH, CANVAS_BASE_WIDTH * ratio
+
+    def _rebuild_page(self) -> None:
+        self._scene.clear()
+        self._field_items.clear()
+        self._ref_item = None
+        w, h = self.page_pixel_size()
+        self._page_rect_item = self._scene.addRect(
+            QRectF(0, 0, w, h),
+            QPen(QColor("#444"), 1),
+            QBrush(QColor("white")),
+        )
+        self._scene.setSceneRect(-40, -40, w + 80, h + 80)
+        self._rebuild_reference()
+        self._rebuild_fields()
+
+    # ---------- reference image ----------
+
+    def _rebuild_reference(self) -> None:
+        if self._ref_item is not None:
+            self._scene.removeItem(self._ref_item)
+            self._ref_item = None
+        path = self._model.reference_image_path
+        if path is None:
+            return
+        try:
+            pixmap = load_reference_pixmap(path)
+        except Exception:
+            return
+        page_w, page_h = self.page_pixel_size()
+        t = self._model.reference_transform
+        item = ReferenceImageItem(pixmap, t.width_pct * page_w, t.height_pct * page_h)
+        item.set_lock_aspect(t.lock_aspect)
+        cx = (t.x_pct + t.width_pct / 2) * page_w
+        cy = (t.y_pct + t.height_pct / 2) * page_h
+        item.set_geometry(QPointF(cx, cy), t.width_pct * page_w, t.height_pct * page_h, t.rotation_deg)
+        item.geometryChanged.connect(self._on_ref_geometry_changed)
+        self._scene.addItem(item)
+        self._ref_item = item
+
+    def _sync_reference_from_model(self) -> None:
+        if self._ref_item is None or self._syncing_ref_from_model:
+            return
+        page_w, page_h = self.page_pixel_size()
+        t = self._model.reference_transform
+        cx = (t.x_pct + t.width_pct / 2) * page_w
+        cy = (t.y_pct + t.height_pct / 2) * page_h
+        self._ref_item.set_lock_aspect(t.lock_aspect)
+        self._ref_item.set_geometry(QPointF(cx, cy), t.width_pct * page_w, t.height_pct * page_h, t.rotation_deg)
+
+    def _on_ref_geometry_changed(self) -> None:
+        if self._ref_item is None:
+            return
+        page_w, page_h = self.page_pixel_size()
+        if page_w <= 0 or page_h <= 0:
+            return
+        w = self._ref_item.image_width()
+        h = self._ref_item.image_height()
+        center = self._ref_item.scenePos()
+        x_pct = (center.x() - w / 2) / page_w
+        y_pct = (center.y() - h / 2) / page_h
+        new_transform = ReferenceTransform(
+            x_pct=x_pct,
+            y_pct=y_pct,
+            width_pct=w / page_w,
+            height_pct=h / page_h,
+            rotation_deg=self._ref_item.rotation(),
+            lock_aspect=self._model.reference_transform.lock_aspect,
+        )
+        self._syncing_ref_from_model = True
+        try:
+            self._model.set_reference_transform(new_transform)
+        finally:
+            self._syncing_ref_from_model = False
+
+    # ---------- text fields ----------
+
+    def _rebuild_fields(self) -> None:
+        for item in self._field_items:
+            self._scene.removeItem(item)
+        self._field_items.clear()
+        w, h = self.page_pixel_size()
+        for index, field in enumerate(self._model.fields):
+            item = _FieldItem(index, field, w, h, self._on_field_moved)
+            self._scene.addItem(item)
+            self._field_items.append(item)
+
+    def _on_field_moved(self, index: int, x_pct: float, y_pct: float) -> None:
+        self.fieldMoved.emit(index, x_pct, y_pct)
+
+
+class _FieldItem(QGraphicsSimpleTextItem):
+    def __init__(
+        self,
+        index: int,
+        field: TextField,
+        page_w: float,
+        page_h: float,
+        on_moved,
+    ) -> None:
+        super().__init__(field.name)
+        self._index = index
+        self._page_w = page_w
+        self._page_h = page_h
+        self._on_moved = on_moved
+        self.setZValue(1)
+        self.setFlags(
+            QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+            | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+            | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
+        )
+        qfont = QFont(field.font_family, int(field.font_size_pt))
+        if field.font_weight == "bold":
+            qfont.setBold(True)
+        if field.font_style == "italic":
+            qfont.setItalic(True)
+        self.setFont(qfont)
+        self.setBrush(QBrush(QColor(field.color)))
+        self.setPos(field.x_pct * page_w, field.y_pct * page_h)
+
+    def itemChange(self, change, value):  # type: ignore[override]
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
+            x_pct = self.pos().x() / self._page_w if self._page_w else 0.0
+            y_pct = self.pos().y() / self._page_h if self._page_h else 0.0
+            self._on_moved(self._index, x_pct, y_pct)
+        return super().itemChange(change, value)
