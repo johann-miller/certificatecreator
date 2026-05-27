@@ -6,6 +6,7 @@ from typing import Optional
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QColorDialog,
     QComboBox,
     QDoubleSpinBox,
@@ -51,8 +52,7 @@ class FieldEditor(QWidget):
         self._alignment.addItems(["left", "center", "right"])
         self._color_btn = QPushButton("#000000")
         self._color_btn.clicked.connect(self._pick_color)
-        self._center_h_btn = QPushButton(strings.ACTION_CENTER_H_ON_PAGE)
-        self._center_h_btn.clicked.connect(self._center_horizontally)
+        self._center_h_cb = QCheckBox(strings.ACTION_CENTER_H_ON_PAGE)
 
         self._form = QFormLayout(self)
         self._form.addRow(strings.LABEL_FIELD_KIND, self._kind)
@@ -64,7 +64,9 @@ class FieldEditor(QWidget):
         self._form.addRow(strings.LABEL_FONT_STYLE, self._style)
         self._form.addRow(strings.LABEL_ALIGNMENT, self._alignment)
         self._form.addRow(strings.LABEL_COLOR, self._color_btn)
-        self._form.addRow("", self._center_h_btn)
+        self._form.addRow("", self._center_h_cb)
+
+        self._center_h_cb.toggled.connect(lambda _v: self._emit())
 
         self._name.editingFinished.connect(self._emit)
         self._static_text.editingFinished.connect(self._emit)
@@ -82,7 +84,7 @@ class FieldEditor(QWidget):
             self._kind, self._name, self._static_text,
             self._font_family, self._font_size, self._weight,
             self._style, self._alignment, self._color_btn,
-            self._center_h_btn,
+            self._center_h_cb,
         ):
             w.setEnabled(enabled)
         if field is None:
@@ -96,6 +98,9 @@ class FieldEditor(QWidget):
         self._style.setCurrentText(field.font_style)
         self._alignment.setCurrentText(field.alignment)
         self._color_btn.setText(field.color)
+        self._center_h_cb.blockSignals(True)
+        self._center_h_cb.setChecked(field.center_on_page_h)
+        self._center_h_cb.blockSignals(False)
         self._sync_kind_visibility()
 
     def _on_kind_changed(self, _index: int) -> None:
@@ -114,34 +119,6 @@ class FieldEditor(QWidget):
             name_label.setText(
                 strings.LABEL_STATIC_NAME if is_static else strings.LABEL_FIELD_NAME
             )
-
-    def _center_horizontally(self) -> None:
-        """Span the page width and set text-align to center.
-
-        This is what users normally mean by "center on page" — the field box
-        runs the full width and the text aligns to center inside it. (The
-        plain Alignment dropdown only positions text within the field's
-        existing box.)
-        """
-        if self._field is None:
-            return
-        self._field = TextField(
-            name=self._field.name,
-            kind=self._field.kind,
-            static_text=self._field.static_text,
-            x_pct=0.0,
-            y_pct=self._field.y_pct,
-            width_pct=1.0,
-            height_pct=self._field.height_pct,
-            font_family=self._field.font_family,
-            font_size_pt=self._field.font_size_pt,
-            font_weight=self._field.font_weight,
-            font_style=self._field.font_style,
-            color=self._field.color,
-            alignment="center",
-        )
-        self._alignment.setCurrentText("center")
-        self.fieldChanged.emit(self._field)
 
     def _pick_color(self) -> None:
         if self._field is None:
@@ -169,6 +146,7 @@ class FieldEditor(QWidget):
             font_style=self._style.currentText(),
             color=self._color_btn.text(),
             alignment=self._alignment.currentText(),
+            center_on_page_h=self._center_h_cb.isChecked(),
         )
         self._field = updated
         self.fieldChanged.emit(updated)

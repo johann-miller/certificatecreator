@@ -11,6 +11,8 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QMainWindow,
     QMessageBox,
+    QStyle,
+    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -58,6 +60,7 @@ class MainWindow(QMainWindow):
         self._build_side_panels()
 
         self._build_menus()
+        self._build_toolbar()
         self.statusBar().showMessage(strings.STATUS_READY)
 
         self._model.fieldsChanged.connect(self._refresh_field_list)
@@ -143,6 +146,40 @@ class MainWindow(QMainWindow):
         is_landscape = self._model.orientation() == "landscape"
         self._landscape_action.setChecked(is_landscape)
         self._portrait_action.setChecked(not is_landscape)
+
+    def _build_toolbar(self) -> None:
+        tb = QToolBar("Main", self)
+        tb.setMovable(False)
+        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
+
+        style = self.style()
+
+        def add(label: str, slot, icon: QStyle.StandardPixmap | None = None, tooltip: str | None = None) -> QAction:
+            action = QAction(label, self)
+            if icon is not None:
+                action.setIcon(style.standardIcon(icon))
+            action.setToolTip(tooltip or label)
+            action.triggered.connect(slot)
+            tb.addAction(action)
+            return action
+
+        add("New",   self._new_layout,    QStyle.StandardPixmap.SP_FileIcon,           "New layout")
+        add("Open",  self._open_layout,   QStyle.StandardPixmap.SP_DirOpenIcon,        "Open layout (.json)")
+        add("Save",  self._save_layout,   QStyle.StandardPixmap.SP_DialogSaveButton,   "Save layout (.json)")
+        tb.addSeparator()
+        add("Image", self._load_reference, QStyle.StandardPixmap.SP_FileDialogContentsView, "Load reference image")
+        add("CSV",   self._load_csv,       QStyle.StandardPixmap.SP_FileDialogDetailedView, "Load CSV")
+        tb.addSeparator()
+        add("↺ 90°", lambda: self._model.rotate("ccw"), tooltip="Rotate 90° counter-clockwise")
+        add("↻ 90°", lambda: self._model.rotate("cw"),  tooltip="Rotate 90° clockwise")
+        tb.addSeparator()
+        add("−",     self._canvas.zoom_out,   tooltip="Zoom out")
+        add("+",     self._canvas.zoom_in,    tooltip="Zoom in")
+        add("Fit",   self._canvas.zoom_fit,   tooltip="Fit page to window")
+        add("1:1",   self._canvas.zoom_reset, tooltip="Reset zoom to 100%")
+        tb.addSeparator()
+        add("Export PDF", self._export_pdf, QStyle.StandardPixmap.SP_ArrowDown, "Export PDF…")
 
     # ---------- File ops ----------
 
@@ -302,6 +339,7 @@ class MainWindow(QMainWindow):
             font_family=f.font_family, font_size_pt=f.font_size_pt,
             font_weight=f.font_weight, font_style=f.font_style,
             color=f.color, alignment=f.alignment,
+            center_on_page_h=f.center_on_page_h,
         )
         self._model.update_field(index, updated)
 

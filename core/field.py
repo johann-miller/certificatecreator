@@ -26,6 +26,10 @@ class TextField:
     font_style: str = "normal"
     color: str = "#000000"
     alignment: str = "left"
+    # When True, x is recomputed at render time from the measured text width
+    # so the field stays horizontally centered on the page as text/font change.
+    # x_pct/width_pct are ignored for layout in this mode; y_pct is preserved.
+    center_on_page_h: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)

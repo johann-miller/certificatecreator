@@ -17,20 +17,30 @@ ExportMode = Literal["single_pdf", "one_pdf_per_record"]
 
 
 def _field_html(field: TextField, value: str) -> str:
-    style = (
+    common = (
         f"position:absolute;"
-        f"left:{field.x_pct * 100:.4f}%;"
         f"top:{field.y_pct * 100:.4f}%;"
-        f"width:{field.width_pct * 100:.4f}%;"
-        f"height:{field.height_pct * 100:.4f}%;"
         f"font-family:{field.font_family};"
         f"font-size:{field.font_size_pt}pt;"
         f"font-weight:{field.font_weight};"
         f"font-style:{field.font_style};"
         f"color:{field.color};"
-        f"text-align:{field.alignment};"
-        f"overflow:hidden;"
     )
+    if field.center_on_page_h:
+        # Box width auto-sizes to text; transform centers it on the page.
+        style = common + (
+            "left:50%;"
+            "transform:translateX(-50%);"
+            "white-space:nowrap;"
+        )
+    else:
+        style = common + (
+            f"left:{field.x_pct * 100:.4f}%;"
+            f"width:{field.width_pct * 100:.4f}%;"
+            f"height:{field.height_pct * 100:.4f}%;"
+            f"text-align:{field.alignment};"
+            f"overflow:hidden;"
+        )
     return f'<div style="{style}">{html.escape(value)}</div>'
 
 

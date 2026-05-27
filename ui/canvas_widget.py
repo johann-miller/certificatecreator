@@ -54,6 +54,21 @@ class CanvasWidget(QGraphicsView):
 
         self._rebuild_page()
 
+    # ---------- zoom ----------
+
+    def zoom_in(self) -> None:
+        self.scale(1.25, 1.25)
+
+    def zoom_out(self) -> None:
+        self.scale(0.8, 0.8)
+
+    def zoom_fit(self) -> None:
+        if self._page_rect_item is not None:
+            self.fitInView(self._page_rect_item, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def zoom_reset(self) -> None:
+        self.resetTransform()
+
     def page_pixel_size(self) -> tuple[float, float]:
         w_mm, h_mm = self._model.page_size.to_mm()
         ratio = h_mm / w_mm if w_mm else 1.0
@@ -216,6 +231,7 @@ class _FieldItem(QGraphicsSimpleTextItem):
         display = field.static_text if field.kind == FieldKind.STATIC and field.static_text else field.name
         super().__init__(display)
         self._index = index
+        self._field = field
         self._page_w = page_w
         self._page_h = page_h
         self._on_moved = on_moved
@@ -228,16 +244,29 @@ class _FieldItem(QGraphicsSimpleTextItem):
         self.setFont(qfont)
         self.setBrush(QBrush(QColor(field.color)))
         # Set position BEFORE enabling ItemSendsGeometryChanges so the initial
-        # programmatic placement doesn't fire the itemChange callback (which
-        # would write back into the model and recurse).
-        self.setPos(field.x_pct * page_w, field.y_pct * page_h)
+        # placement doesn't fire itemChange (which would round-trip the model).
+        x = self._centered_x() if field.center_on_page_h else field.x_pct * page_w
+        self.setPos(x, field.y_pct * page_h)
         self.setFlags(
             QGraphicsItem.GraphicsItemFlag.ItemIsMovable
             | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
             | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
         )
 
+    def _centered_x(self) -> float:
+        # boundingRect on QGraphicsSimpleTextItem returns the text's local rect
+        # starting at (0, 0); width is the rendered text width in scene pixels.
+        text_w = self.boundingRect().width()
+        return (self._page_w - text_w) / 2
+
     def itemChange(self, change, value):  # type: ignore[override]
+        if (
+            change == QGraphicsItem.GraphicsItemChange.ItemPositionChange
+            and self._field.center_on_page_h
+            and isinstance(value, QPointF)
+        ):
+            # Pin x to the centered position; y can move freely.
+            value = QPointF(self._centered_x(), value.y())
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             x_pct = self.pos().x() / self._page_w if self._page_w else 0.0
             y_pct = self.pos().y() / self._page_h if self._page_h else 0.0

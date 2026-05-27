@@ -176,12 +176,19 @@ class LayoutModel(QObject):
         return "landscape" if self._page_size.width > self._page_size.height else "portrait"
 
     def set_orientation(self, target: Orientation) -> None:
-        """Swap orientation. Page width/height swap, and reference image +
-        field boxes rotate 90° in unit-square space so they stay anchored to
-        the same point on the (now rotated) page."""
+        """Convenience: rotate just enough to reach the target orientation.
+
+        portrait → landscape rotates content CW; landscape → portrait CCW.
+        For explicit direction control, use ``rotate()`` instead.
+        """
         if self.orientation() == target:
             return
-        cw = target == "landscape"  # portrait → landscape rotates content CW
+        self.rotate("cw" if target == "landscape" else "ccw")
+
+    def rotate(self, direction: str) -> None:
+        """Rotate the whole layout 90° in either direction, swapping page
+        orientation. Both image and field/line geometry rotate with the page."""
+        cw = direction == "cw"
         page_w = self._page_size.width
         page_h = self._page_size.height
 
@@ -204,6 +211,7 @@ class LayoutModel(QObject):
                 font_family=f.font_family, font_size_pt=f.font_size_pt,
                 font_weight=f.font_weight, font_style=f.font_style,
                 color=f.color, alignment=f.alignment,
+                center_on_page_h=f.center_on_page_h,
             ))
         self._fields = new_fields
 
