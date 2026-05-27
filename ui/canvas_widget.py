@@ -41,15 +41,16 @@ class CanvasWidget(QGraphicsView):
         self._field_items: list[_FieldItem] = []
         self._line_items: list[LineItem] = []
         self._syncing_ref_from_model = False
-        self._syncing_lines_from_model = False
+        self._driving_field_update = False
+        self._driving_line_update = False
 
         self._model.pageSizeChanged.connect(self._rebuild_page)
         self._model.referenceImageChanged.connect(self._rebuild_reference)
         self._model.referenceTransformChanged.connect(self._sync_reference_from_model)
         self._model.fieldsChanged.connect(self._rebuild_fields)
-        self._model.fieldUpdated.connect(lambda _i: self._rebuild_fields())
+        self._model.fieldUpdated.connect(self._on_field_updated_from_model)
         self._model.linesChanged.connect(self._rebuild_lines)
-        self._model.lineUpdated.connect(lambda _i: self._rebuild_lines())
+        self._model.lineUpdated.connect(self._on_line_updated_from_model)
 
         self._rebuild_page()
 
@@ -147,7 +148,18 @@ class CanvasWidget(QGraphicsView):
             self._field_items.append(item)
 
     def _on_field_moved(self, index: int, x_pct: float, y_pct: float) -> None:
-        self.fieldMoved.emit(index, x_pct, y_pct)
+        # Mark that the upcoming fieldUpdated comes from a live drag, so we
+        # don't tear down the item that's still handling the mouse event.
+        self._driving_field_update = True
+        try:
+            self.fieldMoved.emit(index, x_pct, y_pct)
+        finally:
+            self._driving_field_update = False
+
+    def _on_field_updated_from_model(self, _index: int) -> None:
+        if self._driving_field_update:
+            return
+        self._rebuild_fields()
 
     # ---------- lines ----------
 
@@ -168,8 +180,6 @@ class CanvasWidget(QGraphicsView):
             self._line_items.append(item)
 
     def _on_line_geometry_changed(self, index: int) -> None:
-        if self._syncing_lines_from_model:
-            return
         if not (0 <= index < len(self._line_items)):
             return
         page_w, page_h = self.page_pixel_size()
@@ -177,11 +187,20 @@ class CanvasWidget(QGraphicsView):
             return
         item = self._line_items[index]
         p1, p2 = item.endpoints_scene()
-        self.lineMoved.emit(
-            index,
-            p1.x() / page_w, p1.y() / page_h,
-            p2.x() / page_w, p2.y() / page_h,
-        )
+        self._driving_line_update = True
+        try:
+            self.lineMoved.emit(
+                index,
+                p1.x() / page_w, p1.y() / page_h,
+                p2.x() / page_w, p2.y() / page_h,
+            )
+        finally:
+            self._driving_line_update = False
+
+    def _on_line_updated_from_model(self, _index: int) -> None:
+        if self._driving_line_update:
+            return
+        self._rebuild_lines()
 
 
 class _FieldItem(QGraphicsSimpleTextItem):
