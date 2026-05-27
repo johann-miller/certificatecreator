@@ -166,7 +166,10 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
-        save_layout(self._model, Path(path))
+        p = Path(path)
+        if p.suffix.lower() != ".json":
+            p = p.with_suffix(".json")
+        save_layout(self._model, p)
 
     def _load_reference(self) -> None:
         path, _ = QFileDialog.getOpenFileName(

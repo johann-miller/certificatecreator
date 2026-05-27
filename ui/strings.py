@@ -46,6 +46,7 @@ LABEL_FONT_WEIGHT = "Weight"
 LABEL_FONT_STYLE = "Style"
 LABEL_COLOR = "Color"
 LABEL_ALIGNMENT = "Alignment"
+ACTION_CENTER_H_ON_PAGE = "Center horizontally on page"
 
 # Line editor
 PANEL_LINES = "Lines"
