@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 
 from core.csv_loader import load_csv
 from core.field import FieldKind, TextField
+from core.image_element import ImageElement
 from core.layout_io import load_into, save as save_layout
 from core.layout_model import LayoutModel
 from core.line import LineElement
@@ -30,6 +31,7 @@ from . import strings
 from .canvas_widget import CanvasWidget
 from .export_dialog import ExportDialog
 from .field_editor import FieldEditor
+from .image_editor import ImageEditor, IMAGE_FILTER
 from .line_editor import LineEditor
 from .page_size_dialog import PageSizeDialog
 from .reference_image_panel import ReferenceImagePanel
@@ -47,8 +49,6 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
 
         self._model = LayoutModel()
-        self._csv_headers: list[str] = []
-        self._csv_rows: list[dict[str, str]] = []
         self._export_worker: PDFExportWorker | None = None
 
         self._canvas = CanvasWidget(self._model)
@@ -58,6 +58,8 @@ class MainWindow(QMainWindow):
         self._field_editor = FieldEditor()
         self._line_list = QListWidget()
         self._line_editor = LineEditor()
+        self._image_list = QListWidget()
+        self._image_editor = ImageEditor()
         self._reference_panel = ReferenceImagePanel(self._model)
         self._build_side_panels()
 
@@ -72,9 +74,17 @@ class MainWindow(QMainWindow):
 
         self._model.linesChanged.connect(self._refresh_line_list)
         self._model.pageSizeChanged.connect(self._refresh_selected_line_editor)
+        self._model.pageSizeChanged.connect(self._refresh_selected_image_editor)
         self._line_list.currentRowChanged.connect(self._on_line_selected)
         self._line_editor.lineChanged.connect(self._on_line_edited)
         self._canvas.lineMoved.connect(self._on_line_moved)
+
+        self._model.imagesChanged.connect(self._refresh_image_list)
+        self._image_list.currentRowChanged.connect(self._on_image_selected)
+        self._image_editor.imageChanged.connect(self._on_image_edited)
+        self._canvas.imageMoved.connect(self._on_image_moved)
+
+        self._model.csvPathChanged.connect(self._on_csv_changed)
 
     def _build_side_panels(self) -> None:
         fields_container = QWidget()
@@ -105,6 +115,20 @@ class MainWindow(QMainWindow):
         lines_dock.setWidget(lines_container)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, lines_dock)
 
+        images_container = QWidget()
+        images_layout = QVBoxLayout(images_container)
+        images_layout.addWidget(self._image_list, 1)
+        image_btn_row = QHBoxLayout()
+        image_delete = QPushButton(strings.ACTION_DELETE)
+        image_delete.clicked.connect(self._remove_image)
+        image_btn_row.addStretch(1)
+        image_btn_row.addWidget(image_delete)
+        images_layout.addLayout(image_btn_row)
+        images_layout.addWidget(self._image_editor, 2)
+        images_dock = QDockWidget(strings.PANEL_IMAGES, self)
+        images_dock.setWidget(images_container)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, images_dock)
+
         ref_dock = QDockWidget(strings.PANEL_REFERENCE_IMAGE, self)
         ref_dock.setWidget(self._reference_panel)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, ref_dock)
@@ -113,6 +137,7 @@ class MainWindow(QMainWindow):
         for widget, slot in (
             (self._field_list, self._remove_field),
             (self._line_list, self._remove_line),
+            (self._image_list, self._remove_image),
         ):
             sc = QShortcut(QKeySequence(Qt.Key.Key_Delete), widget)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -142,6 +167,9 @@ class MainWindow(QMainWindow):
         layout_menu.addSeparator()
         self._add_action(layout_menu, strings.ACTION_ADD_LINE, self._add_line)
         self._add_action(layout_menu, strings.ACTION_REMOVE_LINE, self._remove_line)
+        layout_menu.addSeparator()
+        self._add_action(layout_menu, strings.ACTION_ADD_IMAGE, self._add_image)
+        self._add_action(layout_menu, strings.ACTION_REMOVE_IMAGE, self._remove_image)
 
         self._add_action(export_menu, strings.ACTION_EXPORT_PDF, self._export_pdf)
 
@@ -248,12 +276,17 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            self._csv_headers, self._csv_rows = load_csv(Path(path))
+            headers, rows = load_csv(Path(path))
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Error", strings.ERROR_CSV_LOAD.format(error=exc))
             return
+        # Stored on the model so the data persists with the layout.
+        self._model.set_csv(headers, rows, Path(path))
+
+    def _on_csv_changed(self) -> None:
+        """Auto-add CSV-kind fields for headers the layout doesn't have yet."""
         existing_csv = {f.name for f in self._model.fields if f.kind == FieldKind.CSV}
-        for header in self._csv_headers:
+        for header in self._model.csv_headers:
             if header not in existing_csv:
                 self._model.add_field(TextField(name=header, kind=FieldKind.CSV))
 
@@ -292,10 +325,38 @@ class MainWindow(QMainWindow):
         if idx >= 0:
             self._model.remove_line(idx)
 
+    def _add_image(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, strings.ACTION_ADD_IMAGE, str(DATA_DIR), IMAGE_FILTER,
+        )
+        if not path:
+            return
+        # Default size = 30% wide, height matched to image's native aspect.
+        width_pct = 0.3
+        aspect = _native_aspect_ratio(Path(path))
+        page_w, page_h = self._model.page_size.to_mm()
+        page_aspect = (page_w / page_h) if page_h else 1.0
+        # height_pct chosen so image keeps native aspect on the page.
+        height_pct = width_pct * (page_aspect / aspect) if aspect else width_pct
+        idx = self._model.add_image(ImageElement(
+            path=path,
+            x_pct=(1.0 - width_pct) / 2,
+            y_pct=(1.0 - height_pct) / 2,
+            width_pct=width_pct,
+            height_pct=height_pct,
+        ))
+        self._image_list.setCurrentRow(idx)
+
+    def _remove_image(self) -> None:
+        idx = self._image_list.currentRow()
+        if idx >= 0:
+            self._model.remove_image(idx)
+
     # ---------- Export ----------
 
     def _export_pdf(self) -> None:
-        if not self._csv_rows:
+        rows = self._model.csv_rows
+        if not rows:
             QMessageBox.information(self, strings.ACTION_EXPORT_PDF, "Load a CSV first.")
             return
         dlg = ExportDialog(OUTPUT_DIR, self)
@@ -303,7 +364,7 @@ class MainWindow(QMainWindow):
             return
         worker = PDFExportWorker(
             self._model,
-            self._csv_rows,
+            rows,
             dlg.output_dir(),
             mode=dlg.mode(),
             filename_pattern=dlg.filename_pattern(),
@@ -406,3 +467,70 @@ class MainWindow(QMainWindow):
             thickness_pt=ln.thickness_pt, color=ln.color,
             center_on_page_h=ln.center_on_page_h,
         ))
+
+    # ---------- Image list / editor ----------
+
+    def _refresh_image_list(self) -> None:
+        current = self._image_list.currentRow()
+        self._image_list.clear()
+        for img in self._model.images:
+            self._image_list.addItem(Path(img.path).name or img.path or "(empty)")
+        if 0 <= current < self._image_list.count():
+            self._image_list.setCurrentRow(current)
+
+    def _on_image_selected(self, row: int) -> None:
+        images = self._model.images
+        if 0 <= row < len(images):
+            self._image_editor.set_image(images[row], self._model.page_size)
+        else:
+            self._image_editor.set_image(None, None)
+
+    def _refresh_selected_image_editor(self) -> None:
+        row = self._image_list.currentRow()
+        if row >= 0:
+            self._on_image_selected(row)
+
+    def _on_image_edited(self, image: ImageElement) -> None:
+        idx = self._image_list.currentRow()
+        if idx < 0:
+            return
+        self._model.update_image(idx, image)
+
+    def _on_image_moved(
+        self,
+        index: int,
+        x_pct: float, y_pct: float,
+        w_pct: float, h_pct: float,
+        rotation_deg: float,
+    ) -> None:
+        images = self._model.images
+        if not (0 <= index < len(images)):
+            return
+        img = images[index]
+        self._model.update_image(index, ImageElement(
+            path=img.path,
+            x_pct=x_pct, y_pct=y_pct,
+            width_pct=w_pct, height_pct=h_pct,
+            rotation_deg=rotation_deg,
+            lock_aspect=img.lock_aspect,
+        ))
+
+
+def _native_aspect_ratio(path: Path) -> float:
+    """Best-effort width/height ratio of an image source."""
+    ext = path.suffix.lower()
+    try:
+        if ext == ".svg":
+            from PyQt6.QtSvg import QSvgRenderer
+            r = QSvgRenderer(str(path))
+            size = r.defaultSize()
+            if size.width() and size.height():
+                return size.width() / size.height()
+        else:
+            from PIL import Image
+            with Image.open(path) as img:
+                if img.width and img.height:
+                    return img.width / img.height
+    except Exception:
+        pass
+    return 1.0

@@ -1,5 +1,7 @@
-"""Design canvas. Renders reference image, text fields, and lines."""
+"""Design canvas. Renders reference image, text fields, lines, and image elements."""
 from __future__ import annotations
+
+from pathlib import Path
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QFont, QPen
@@ -12,6 +14,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.field import FieldKind, TextField
+from core.image_element import ImageElement
 from core.image_loader import load_reference_pixmap
 from core.layout_model import LayoutModel
 from core.line import LineElement
@@ -28,6 +31,8 @@ class CanvasWidget(QGraphicsView):
     fieldSelected = pyqtSignal(int)
     fieldMoved = pyqtSignal(int, float, float)
     lineMoved = pyqtSignal(int, float, float, float, float)
+    # index, x_pct, y_pct, width_pct, height_pct, rotation_deg
+    imageMoved = pyqtSignal(int, float, float, float, float, float)
 
     def __init__(self, model: LayoutModel) -> None:
         super().__init__()
@@ -40,9 +45,11 @@ class CanvasWidget(QGraphicsView):
         self._ref_item: ReferenceImageItem | None = None
         self._field_items: list[_FieldItem] = []
         self._line_items: list[LineItem] = []
+        self._image_items: list[ReferenceImageItem] = []
         self._syncing_ref_from_model = False
         self._driving_field_update = False
         self._driving_line_update = False
+        self._driving_image_update = False
 
         self._model.pageSizeChanged.connect(self._rebuild_page)
         self._model.referenceImageChanged.connect(self._rebuild_reference)
@@ -51,6 +58,8 @@ class CanvasWidget(QGraphicsView):
         self._model.fieldUpdated.connect(self._on_field_updated_from_model)
         self._model.linesChanged.connect(self._rebuild_lines)
         self._model.lineUpdated.connect(self._on_line_updated_from_model)
+        self._model.imagesChanged.connect(self._rebuild_images)
+        self._model.imageUpdated.connect(self._on_image_updated_from_model)
 
         self._rebuild_page()
 
@@ -78,6 +87,7 @@ class CanvasWidget(QGraphicsView):
         self._scene.clear()
         self._field_items.clear()
         self._line_items.clear()
+        self._image_items.clear()
         self._ref_item = None
         w, h = self.page_pixel_size()
         self._page_rect_item = self._scene.addRect(
@@ -88,6 +98,7 @@ class CanvasWidget(QGraphicsView):
         margin = max(w, h) * 0.5
         self._scene.setSceneRect(-margin, -margin, w + 2 * margin, h + 2 * margin)
         self._rebuild_reference()
+        self._rebuild_images()
         self._rebuild_lines()
         self._rebuild_fields()
 
@@ -218,6 +229,56 @@ class CanvasWidget(QGraphicsView):
         if self._driving_line_update:
             return
         self._rebuild_lines()
+
+    # ---------- embedded images ----------
+
+    def _rebuild_images(self) -> None:
+        for item in self._image_items:
+            self._scene.removeItem(item)
+        self._image_items.clear()
+        page_w, page_h = self.page_pixel_size()
+        for index, img in enumerate(self._model.images):
+            try:
+                pixmap = load_reference_pixmap(Path(img.path))
+            except Exception:
+                continue  # skip missing / unreadable
+            item = ReferenceImageItem(pixmap, img.width_pct * page_w, img.height_pct * page_h)
+            item.set_lock_aspect(img.lock_aspect)
+            cx = (img.x_pct + img.width_pct / 2) * page_w
+            cy = (img.y_pct + img.height_pct / 2) * page_h
+            item.set_geometry(QPointF(cx, cy), img.width_pct * page_w, img.height_pct * page_h, img.rotation_deg)
+            item.setZValue(0.7)  # above ref image, below lines/fields
+            item.geometryChanged.connect(lambda idx=index: self._on_image_geometry_changed(idx))
+            self._scene.addItem(item)
+            self._image_items.append(item)
+
+    def _on_image_geometry_changed(self, index: int) -> None:
+        if not (0 <= index < len(self._image_items)):
+            return
+        page_w, page_h = self.page_pixel_size()
+        if page_w <= 0 or page_h <= 0:
+            return
+        item = self._image_items[index]
+        w = item.image_width()
+        h = item.image_height()
+        center = item.scenePos()
+        self._driving_image_update = True
+        try:
+            self.imageMoved.emit(
+                index,
+                (center.x() - w / 2) / page_w,
+                (center.y() - h / 2) / page_h,
+                w / page_w,
+                h / page_h,
+                item.rotation(),
+            )
+        finally:
+            self._driving_image_update = False
+
+    def _on_image_updated_from_model(self, _index: int) -> None:
+        if self._driving_image_update:
+            return
+        self._rebuild_images()
 
 
 class _FieldItem(QGraphicsSimpleTextItem):

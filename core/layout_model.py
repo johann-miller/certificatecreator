@@ -7,6 +7,7 @@ from typing import Literal, Optional
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from .field import TextField
+from .image_element import ImageElement
 from .line import LineElement
 from .page_size import PageSize
 from .reference_transform import ReferenceTransform
@@ -29,25 +30,19 @@ def _rotate_box_ccw(x: float, y: float, w: float, h: float) -> tuple[float, floa
     return (y, 1.0 - x - w, h, w)
 
 
-def _rotate_image_transform(
-    t: "ReferenceTransform",
-    page_w: float,
-    page_h: float,
-    cw: bool,
-) -> "ReferenceTransform":
-    """Rotate the reference image 90° around page center.
-
-    Unlike fields, the image's box represents its UN-rotated bounds and the
-    visual rotation lives in rotation_deg. So when the page rotates with the
-    image attached, the image's absolute pre-rotation dimensions are
-    preserved and rotation_deg picks up the extra ±90°. width_pct/height_pct
-    re-normalize against the new (swapped) page dims, which can push them
-    past 1.0 — the rotation brings the visual bounds back onto the page.
-    """
-    img_w_abs = t.width_pct * page_w
-    img_h_abs = t.height_pct * page_h
-    cx_abs = t.x_pct * page_w + img_w_abs / 2
-    cy_abs = t.y_pct * page_h + img_h_abs / 2
+def _rotate_image_box(
+    x: float, y: float, w: float, h: float, rot: float,
+    page_w: float, page_h: float, cw: bool,
+) -> tuple[float, float, float, float, float]:
+    """Rotate an image-style box (un-rotated bounds + rotation_deg) 90° around
+    the page center. Absolute dimensions are preserved; the box re-normalizes
+    against the new (swapped) page dims, which can push w/h past 1.0 — the
+    rotation brings the visual bounds back onto the page. Returns the new
+    (x, y, w, h, rot)."""
+    img_w_abs = w * page_w
+    img_h_abs = h * page_h
+    cx_abs = x * page_w + img_w_abs / 2
+    cy_abs = y * page_h + img_h_abs / 2
 
     if cw:
         new_cx_abs = page_h - cy_abs
@@ -58,13 +53,28 @@ def _rotate_image_transform(
 
     new_page_w = page_h
     new_page_h = page_w
+    return (
+        (new_cx_abs - img_w_abs / 2) / new_page_w,
+        (new_cy_abs - img_h_abs / 2) / new_page_h,
+        img_w_abs / new_page_w,
+        img_h_abs / new_page_h,
+        rot + (90.0 if cw else -90.0),
+    )
+
+
+def _rotate_image_transform(
+    t: "ReferenceTransform",
+    page_w: float,
+    page_h: float,
+    cw: bool,
+) -> "ReferenceTransform":
+    nx, ny, nw, nh, nrot = _rotate_image_box(
+        t.x_pct, t.y_pct, t.width_pct, t.height_pct, t.rotation_deg,
+        page_w, page_h, cw,
+    )
     return ReferenceTransform(
-        x_pct=(new_cx_abs - img_w_abs / 2) / new_page_w,
-        y_pct=(new_cy_abs - img_h_abs / 2) / new_page_h,
-        width_pct=img_w_abs / new_page_w,
-        height_pct=img_h_abs / new_page_h,
-        rotation_deg=t.rotation_deg + (90.0 if cw else -90.0),
-        lock_aspect=t.lock_aspect,
+        x_pct=nx, y_pct=ny, width_pct=nw, height_pct=nh,
+        rotation_deg=nrot, lock_aspect=t.lock_aspect,
     )
 
 
@@ -76,6 +86,9 @@ class LayoutModel(QObject):
     fieldUpdated = pyqtSignal(int)
     linesChanged = pyqtSignal()
     lineUpdated = pyqtSignal(int)
+    imagesChanged = pyqtSignal()
+    imageUpdated = pyqtSignal(int)
+    csvPathChanged = pyqtSignal()
     orientationChanged = pyqtSignal()
 
     def __init__(self) -> None:
@@ -85,6 +98,10 @@ class LayoutModel(QObject):
         self._reference_transform: ReferenceTransform = ReferenceTransform()
         self._fields: list[TextField] = []
         self._lines: list[LineElement] = []
+        self._images: list[ImageElement] = []
+        self._csv_path: Optional[Path] = None
+        self._csv_headers: list[str] = []
+        self._csv_rows: list[dict[str, str]] = []
 
     @property
     def page_size(self) -> PageSize:
@@ -156,6 +173,60 @@ class LayoutModel(QObject):
         self._lines = list(lines)
         self.linesChanged.emit()
 
+    @property
+    def images(self) -> list[ImageElement]:
+        return list(self._images)
+
+    def add_image(self, image: ImageElement) -> int:
+        self._images.append(image)
+        self.imagesChanged.emit()
+        return len(self._images) - 1
+
+    def remove_image(self, index: int) -> None:
+        if 0 <= index < len(self._images):
+            self._images.pop(index)
+            self.imagesChanged.emit()
+
+    def update_image(self, index: int, image: ImageElement) -> None:
+        if 0 <= index < len(self._images):
+            self._images[index] = image
+            self.imageUpdated.emit(index)
+
+    def replace_images(self, images: list[ImageElement]) -> None:
+        self._images = list(images)
+        self.imagesChanged.emit()
+
+    @property
+    def csv_path(self) -> Optional[Path]:
+        return self._csv_path
+
+    @property
+    def csv_headers(self) -> list[str]:
+        return list(self._csv_headers)
+
+    @property
+    def csv_rows(self) -> list[dict[str, str]]:
+        return [dict(r) for r in self._csv_rows]
+
+    def set_csv(
+        self,
+        headers: list[str],
+        rows: list[dict[str, str]],
+        path: Optional[Path] = None,
+    ) -> None:
+        """Update the cached CSV data. The data lives on the model and is
+        serialized into the layout JSON; the path is informational only."""
+        self._csv_headers = list(headers)
+        self._csv_rows = [dict(r) for r in rows]
+        self._csv_path = path
+        self.csvPathChanged.emit()
+
+    def clear_csv(self) -> None:
+        self._csv_headers = []
+        self._csv_rows = []
+        self._csv_path = None
+        self.csvPathChanged.emit()
+
     def reset(self) -> None:
         """Restore defaults without replacing the model instance."""
         self._page_size = PageSize.us_letter()
@@ -163,11 +234,17 @@ class LayoutModel(QObject):
         self._reference_transform = ReferenceTransform()
         self._fields = []
         self._lines = []
+        self._images = []
+        self._csv_path = None
+        self._csv_headers = []
+        self._csv_rows = []
         self.pageSizeChanged.emit()
         self.referenceImageChanged.emit()
         self.referenceTransformChanged.emit()
         self.fieldsChanged.emit()
         self.linesChanged.emit()
+        self.imagesChanged.emit()
+        self.csvPathChanged.emit()
         self.orientationChanged.emit()
 
     # ---------- orientation ----------
@@ -233,6 +310,20 @@ class LayoutModel(QObject):
             ))
         self._lines = new_lines
 
+        # Image elements — same math as the reference image.
+        new_images: list[ImageElement] = []
+        for img in self._images:
+            nx, ny, nw, nh, nrot = _rotate_image_box(
+                img.x_pct, img.y_pct, img.width_pct, img.height_pct,
+                img.rotation_deg, page_w, page_h, cw,
+            )
+            new_images.append(ImageElement(
+                path=img.path,
+                x_pct=nx, y_pct=ny, width_pct=nw, height_pct=nh,
+                rotation_deg=nrot, lock_aspect=img.lock_aspect,
+            ))
+        self._images = new_images
+
         # Swap page dimensions.
         self._page_size = PageSize(
             self._page_size.height,
@@ -245,4 +336,5 @@ class LayoutModel(QObject):
         self.referenceTransformChanged.emit()
         self.fieldsChanged.emit()
         self.linesChanged.emit()
+        self.imagesChanged.emit()
         self.orientationChanged.emit()

@@ -7,8 +7,11 @@ from typing import Literal
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
+from pathlib import Path as _Path
+
 from . import font_manager
 from .field import FieldKind, TextField
+from .image_element import ImageElement
 from .layout_model import LayoutModel
 from .line import LineElement
 
@@ -34,12 +37,14 @@ def _field_html(field: TextField, value: str) -> str:
             "white-space:nowrap;"
         )
     else:
+        # No fixed height / overflow clip: the box grows vertically to fit the
+        # text. white-space:nowrap forces single-line — long text extends past
+        # the width box instead of wrapping.
         style = common + (
             f"left:{field.x_pct * 100:.4f}%;"
             f"width:{field.width_pct * 100:.4f}%;"
-            f"height:{field.height_pct * 100:.4f}%;"
             f"text-align:{field.alignment};"
-            f"overflow:hidden;"
+            f"white-space:nowrap;"
         )
     return f'<div style="{style}">{html.escape(value)}</div>'
 
@@ -66,9 +71,11 @@ def _build_html(model: LayoutModel, rows: list[dict[str, str]]) -> str:
     w_mm, h_mm = model.page_size.to_mm()
     pages = []
     for row in rows:
+        images_html = "".join(_image_html(img) for img in model.images)
         fields_html = "".join(_field_html(f, _field_value(f, row)) for f in model.fields)
         lines_html = "".join(_line_html(line) for line in model.lines)
-        pages.append(f'<div class="page">{lines_html}{fields_html}</div>')
+        # Order: images underneath, then lines, then text on top.
+        pages.append(f'<div class="page">{images_html}{lines_html}{fields_html}</div>')
     return f"""<!doctype html>
 <html><head><meta charset="utf-8">
 <style>
@@ -86,6 +93,25 @@ def _field_value(field: TextField, row: dict[str, str]) -> str:
     if field.kind == FieldKind.STATIC:
         return field.static_text
     return row.get(field.name, "")
+
+
+def _image_html(image: ImageElement) -> str:
+    """Render an embedded image (signature/logo/stamp) on the page."""
+    try:
+        uri = _Path(image.path).resolve().as_uri()
+    except (ValueError, OSError):
+        return ""  # invalid path — skip silently
+    return (
+        f'<img src="{uri}" style="'
+        f'position:absolute;'
+        f'left:{image.x_pct * 100:.4f}%;'
+        f'top:{image.y_pct * 100:.4f}%;'
+        f'width:{image.width_pct * 100:.4f}%;'
+        f'height:{image.height_pct * 100:.4f}%;'
+        f'transform-origin:center center;'
+        f'transform:rotate({image.rotation_deg:.4f}deg);'
+        f'" />'
+    )
 
 
 def _line_html(line: "LineElement") -> str:
