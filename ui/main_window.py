@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStyle,
     QToolBar,
     QVBoxLayout,
@@ -87,51 +88,27 @@ class MainWindow(QMainWindow):
         self._model.csvPathChanged.connect(self._on_csv_changed)
 
     def _build_side_panels(self) -> None:
-        fields_container = QWidget()
-        fields_layout = QVBoxLayout(fields_container)
-        fields_layout.addWidget(self._field_list, 1)
-        field_btn_row = QHBoxLayout()
-        field_delete = QPushButton(strings.ACTION_DELETE)
-        field_delete.clicked.connect(self._remove_field)
-        field_btn_row.addStretch(1)
-        field_btn_row.addWidget(field_delete)
-        fields_layout.addLayout(field_btn_row)
-        fields_layout.addWidget(self._field_editor, 2)
-        fields_dock = QDockWidget("Fields", self)
-        fields_dock.setWidget(fields_container)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, fields_dock)
+        fields_container = self._list_with_delete(
+            self._field_list, self._field_editor, self._remove_field
+        )
+        lines_container = self._list_with_delete(
+            self._line_list, self._line_editor, self._remove_line
+        )
+        images_container = self._list_with_delete(
+            self._image_list, self._image_editor, self._remove_image
+        )
 
-        lines_container = QWidget()
-        lines_layout = QVBoxLayout(lines_container)
-        lines_layout.addWidget(self._line_list, 1)
-        line_btn_row = QHBoxLayout()
-        line_delete = QPushButton(strings.ACTION_DELETE)
-        line_delete.clicked.connect(self._remove_line)
-        line_btn_row.addStretch(1)
-        line_btn_row.addWidget(line_delete)
-        lines_layout.addLayout(line_btn_row)
-        lines_layout.addWidget(self._line_editor, 2)
-        lines_dock = QDockWidget(strings.PANEL_LINES, self)
-        lines_dock.setWidget(lines_container)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, lines_dock)
+        fields_dock = self._make_dock("Fields", fields_container)
+        lines_dock = self._make_dock(strings.PANEL_LINES, lines_container)
+        images_dock = self._make_dock(strings.PANEL_IMAGES, images_container)
+        ref_dock = self._make_dock(strings.PANEL_REFERENCE_IMAGE, self._reference_panel)
 
-        images_container = QWidget()
-        images_layout = QVBoxLayout(images_container)
-        images_layout.addWidget(self._image_list, 1)
-        image_btn_row = QHBoxLayout()
-        image_delete = QPushButton(strings.ACTION_DELETE)
-        image_delete.clicked.connect(self._remove_image)
-        image_btn_row.addStretch(1)
-        image_btn_row.addWidget(image_delete)
-        images_layout.addLayout(image_btn_row)
-        images_layout.addWidget(self._image_editor, 2)
-        images_dock = QDockWidget(strings.PANEL_IMAGES, self)
-        images_dock.setWidget(images_container)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, images_dock)
-
-        ref_dock = QDockWidget(strings.PANEL_REFERENCE_IMAGE, self)
-        ref_dock.setWidget(self._reference_panel)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, ref_dock)
+        # Tabify so the four panels share the right-hand area and the user
+        # picks one at a time via tabs — far less clutter than stacking.
+        self.tabifyDockWidget(fields_dock, lines_dock)
+        self.tabifyDockWidget(fields_dock, images_dock)
+        self.tabifyDockWidget(fields_dock, ref_dock)
+        fields_dock.raise_()
 
         # Delete-key shortcuts scoped to each list.
         for widget, slot in (
@@ -142,6 +119,31 @@ class MainWindow(QMainWindow):
             sc = QShortcut(QKeySequence(Qt.Key.Key_Delete), widget)
             sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             sc.activated.connect(slot)
+
+    def _list_with_delete(self, list_widget, editor_widget, delete_slot) -> QWidget:
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.addWidget(list_widget, 1)
+        btn_row = QHBoxLayout()
+        delete = QPushButton(strings.ACTION_DELETE)
+        delete.clicked.connect(delete_slot)
+        btn_row.addStretch(1)
+        btn_row.addWidget(delete)
+        layout.addLayout(btn_row)
+        layout.addWidget(editor_widget, 2)
+        return container
+
+    def _make_dock(self, title: str, content: QWidget) -> QDockWidget:
+        """Wrap content in a QScrollArea so panels with tall editors can scroll
+        instead of pushing controls off-screen."""
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(content)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        dock = QDockWidget(title, self)
+        dock.setWidget(scroll)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock)
+        return dock
 
     def _build_menus(self) -> None:
         menubar = self.menuBar()

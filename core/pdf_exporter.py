@@ -30,10 +30,13 @@ def _field_html(field: TextField, value: str) -> str:
         f"color:{field.color};"
     )
     if field.center_on_page_h:
-        # Box width auto-sizes to text; transform centers it on the page.
+        # Full-page-wide box with text-align:center — more robust than
+        # translateX(-50%) on an auto-width absolutely-positioned element,
+        # which WeasyPrint can mis-center in some configurations.
         style = common + (
-            "left:50%;"
-            "transform:translateX(-50%);"
+            "left:0;"
+            "right:0;"
+            "text-align:center;"
             "white-space:nowrap;"
         )
     else:
